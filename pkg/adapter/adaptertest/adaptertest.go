@@ -15,8 +15,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"pixelbrite.site/adapter"
 )
@@ -154,16 +156,20 @@ func (f *fixture) Continue(_ context.Context, member string, played []string) ([
 const Frames = 4800
 
 // Play produces as fast as it can, as a realtime adapter does whatever the
-// reader does: each frame's left sample is its number.
+// reader does: each frame's left sample is its number. Besides t1 and t2,
+// which state their length, it plays tracks for live-track tests, whose left
+// samples are their number over 65536: "long" plays twice the Frames it
+// states, "unstated" states none, and "paced" plays its Frames in ten parts
+// 10 ms apart.
 func (f *fixture) Play(ctx context.Context, member, id string, startMs int64, out adapter.PCM) error {
-	if id != "t1" && id != "t2" && id != "endless" {
+	if !slices.Contains([]string{"t1", "t2", "endless", "long", "unstated", "paced"}, id) {
 		return adapter.ErrNotFound
 	}
 	if err := f.ready(member); err != nil {
 		return err
 	}
 	out.SetRate(48000)
-	if id != "endless" {
+	if id != "endless" && id != "unstated" {
 		// A finite track states its length: Frames, or ten seconds when broken.
 		length := int64(Frames)
 		if f.broken {
@@ -173,12 +179,23 @@ func (f *fixture) Play(ctx context.Context, member, id string, startMs int64, ou
 			return err
 		}
 	}
+	plays, scale := Frames, float32(1)
+	switch id {
+	case "long":
+		plays = 2 * Frames
+		fallthrough
+	case "unstated", "paced":
+		scale = 1.0 / 65536
+	}
 	frame := make([]byte, 8)
-	for i := 0; id == "endless" || i < Frames; i++ {
+	for i := 0; id == "endless" || i < plays; i++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		binary.LittleEndian.PutUint32(frame, math.Float32bits(float32(i)))
+		if id == "paced" && i%(Frames/10) == 0 && i > 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		binary.LittleEndian.PutUint32(frame, math.Float32bits(float32(i)*scale))
 		if _, err := out.Write(frame); err != nil {
 			return err
 		}
