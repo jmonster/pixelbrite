@@ -452,7 +452,14 @@ func (c *checker) search() []adapter.Item {
 		c.skip("search", "nothing matched %q; pass -query to search for something it has", c.opts.Query)
 		return nil
 	}
-	return c.checkItems("search", items)
+	tracks := c.checkItems("search", items)
+	// Karaoke asks for songs alone; the kind is a hint the adapter may ignore.
+	songs, err := c.proc.SearchKinds(c.ctx, checkMember, c.opts.Query, []string{adapter.KindTrack})
+	if err != nil {
+		c.fail("search kind=track", "%v", err)
+		return tracks
+	}
+	return append(tracks, c.checkItems("search kind=track", songs)...)
 }
 
 func (c *checker) browse() []adapter.Item {

@@ -317,3 +317,38 @@ func TestPlayReadsRecordsInAnyFraming(t *testing.T) {
 		}
 	}
 }
+
+// kindFake takes the kinds a search asks for.
+type kindFake struct {
+	*fakeAdapter
+	kinds []string
+}
+
+func (k *kindFake) SearchKinds(_ context.Context, member, q string, kinds []string) ([]Item, error) {
+	k.kinds = kinds
+	return []Item{{Kind: KindArtist, ID: "ar", Title: q}}, nil
+}
+
+func TestSearchCarriesTheKindsAskedForToAnAdapterThatTakesThem(t *testing.T) {
+	ctx := context.Background()
+	k := &kindFake{fakeAdapter: newFake()}
+	remote := serve(t, k, allCapabilities())
+	items, err := remote.SearchKinds(ctx, "ana", "song", []string{KindTrack, KindAlbum})
+	if err != nil || len(items) != 1 || items[0].Kind != KindArtist || !reflect.DeepEqual(k.kinds, []string{KindTrack, KindAlbum}) {
+		t.Errorf("SearchKinds = %+v, %v; the adapter was asked for %v", items, err, k.kinds)
+	}
+	// Without kinds, the adapter's Search answers.
+	k.kinds = nil
+	if _, err := remote.Search(ctx, "ana", "song"); err == nil || err.Error() != "set the key first" || k.kinds != nil {
+		t.Errorf("Search = %v; SearchKinds was asked for %v", err, k.kinds)
+	}
+	// An adapter that takes no kinds answers every search with Search.
+	plain := newFake()
+	if err := plain.Setup(ctx, "ana", "key", "k"); err != nil {
+		t.Fatal(err)
+	}
+	items, err = serve(t, plain, allCapabilities()).SearchKinds(ctx, "ana", "song", []string{KindAlbum})
+	if err != nil || len(items) != 1 || items[0].Kind != KindTrack {
+		t.Errorf("SearchKinds on a plain searcher = %+v, %v", items, err)
+	}
+}

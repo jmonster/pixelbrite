@@ -227,6 +227,13 @@ type Searcher interface {
 	Search(ctx context.Context, member, query string) ([]Item, error)
 }
 
+// KindSearcher is a Searcher that takes the kinds of item the caller wants,
+// such as KindTrack alone. The kinds are a hint: it may answer other kinds
+// too, which the caller drops. Without kinds the server calls Search.
+type KindSearcher interface {
+	SearchKinds(ctx context.Context, member, query string, kinds []string) ([]Item, error)
+}
+
 // Browser serves CapBrowse: the items in the item id, or the adapter's top
 // level when id is empty, from the page cursor names.
 type Browser interface {

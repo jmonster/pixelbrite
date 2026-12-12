@@ -75,8 +75,16 @@ func Serve(ctx context.Context, l net.Listener, a Adapter, chosen map[string]int
 		writeDone(w, a.Forget(r.Context(), member(r)))
 	})
 	if s, ok := a.(Searcher); ok && chosen[CapSearch] > 0 {
+		ks, _ := a.(KindSearcher)
 		mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
-			items, err := s.Search(r.Context(), member(r), r.URL.Query().Get("q"))
+			q := r.URL.Query()
+			var items []Item
+			var err error
+			if kinds := q["kind"]; ks != nil && len(kinds) > 0 {
+				items, err = ks.SearchKinds(r.Context(), member(r), q.Get("q"), kinds)
+			} else {
+				items, err = s.Search(r.Context(), member(r), q.Get("q"))
+			}
 			writeItems(w, items, err)
 		})
 	}
@@ -416,8 +424,14 @@ func (r *Remote) change(ctx context.Context, method, member, path string, body [
 }
 
 func (r *Remote) Search(ctx context.Context, member, query string) ([]Item, error) {
+	return r.SearchKinds(ctx, member, query, nil)
+}
+
+// SearchKinds searches with the kinds wanted as a hint; the adapter may
+// answer other kinds too.
+func (r *Remote) SearchKinds(ctx context.Context, member, query string, kinds []string) ([]Item, error) {
 	var list itemList
-	return list.Items, r.get(ctx, member, "/search", url.Values{"q": {query}}, &list)
+	return list.Items, r.get(ctx, member, "/search", url.Values{"q": {query}, "kind": kinds}, &list)
 }
 
 func (r *Remote) Browse(ctx context.Context, member, id, cursor string) (Page, error) {

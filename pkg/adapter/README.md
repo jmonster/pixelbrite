@@ -278,10 +278,17 @@ Lists hold typed items:
 - Give a track's `isrc` when your service reports it: automatic picks never
   repeat a song in any version, and the recording code is the first check.
 
-### `search` capability: `GET /search?q=QUERY`
+### `search` capability: `GET /search?q=QUERY&kind=KIND`
 
 Answer `{"items": [Item]}`, best match first, or an empty list. Tracks alone
 are fine.
+
+`kind`, which may repeat, names the kinds of item the caller wants, such as
+`track` for Karaoke, which sings only songs. It is a hint: answer other kinds
+too if your service searches them together, and the caller drops them.
+Without `kind`, answer the kinds you search best, as your service's own
+search shows them. In Go, implement `adapter.KindSearcher` beside `Searcher`
+to receive the kinds; without it `Search` answers every search.
 
 ### `browse` capability: `GET /browse?id=ID&cursor=CURSOR`
 
