@@ -42,34 +42,45 @@ const (
 	pageSize = 2
 )
 
-// tones remembers which members turned tones on, in members/HANDLE/on in the
-// data folder, so it survives restarts. Forget deletes the member's folder.
+// tones keeps whether each member turned tones on as a file, on, in their
+// folder (members/HANDLE in the data folder), so it survives restarts.
+// adapter.Members checks each member handle, loads a member's account the
+// first time a request names them, and deletes their folder when the server
+// forgets them.
 type tones struct {
-	dir     string
-	mu      sync.Mutex
-	on      map[string]bool
-	changed adapter.Notifier
+	members adapter.Members[*account]
 }
 
+// account is one member's state.
+type account struct {
+	flag string // exists while tones are on
+	mu   sync.Mutex
+	on   bool
+}
+
+var errNoMember = errors.New("each member turns on test tones for their own account")
+
 func newTones(dir string) *tones {
-	t := &tones{dir: dir, on: map[string]bool{}}
-	members, _ := os.ReadDir(filepath.Join(dir, "members"))
-	for _, m := range members {
-		if _, err := os.Stat(t.flag(m.Name())); err == nil {
-			t.on[m.Name()] = true
-		}
+	t := &tones{}
+	t.members.Dir = dir
+	t.members.NoMember = errNoMember
+	t.members.Open = func(folder string) *account {
+		a := &account{flag: filepath.Join(folder, "on")}
+		_, err := os.Stat(a.flag)
+		a.on = err == nil
+		return a
 	}
 	return t
 }
 
-func (t *tones) flag(member string) string { return filepath.Join(t.dir, "members", member, "on") }
-
 // Status shows the one member step. Without a member it's the server's view,
 // which is ready: the adapter serves any member who finished the step.
 func (t *tones) Status(member string) (adapter.Status, <-chan struct{}) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	done := t.on[member]
+	changed := t.members.Changed()
+	done := false
+	if a, err := t.members.Get(member); err == nil {
+		done = a.isOn()
+	}
 	return adapter.Status{
 		Name:  "Tones",
 		Ready: member == "" || done,
@@ -77,50 +88,57 @@ func (t *tones) Status(member string) (adapter.Status, <-chan struct{}) {
 			ID: enableStep, Kind: adapter.StepAction, Audience: adapter.AudienceMember,
 			Title: "Turn on test tones for your account", Button: "Turn on", Done: done,
 		}},
-	}, t.changed.Wait()
+	}, changed
 }
 
 func (t *tones) Setup(_ context.Context, member, step, _ string) error {
-	if step != enableStep || member == "" {
-		return fmt.Errorf("there is no step %q for this account", step)
-	}
-	if err := os.MkdirAll(filepath.Dir(t.flag(member)), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(t.flag(member), nil, 0o600); err != nil {
-		return err
-	}
-	t.set(member, true)
-	return nil
+	return t.turn(member, step, true)
 }
 
 func (t *tones) Reset(_ context.Context, member, step string) error {
-	if step != enableStep || member == "" {
+	return t.turn(member, step, false)
+}
+
+// turn turns tones on or off for member and tells the server to ask for
+// status again.
+func (t *tones) turn(member, step string, on bool) error {
+	if step != enableStep {
 		return fmt.Errorf("there is no step %q for this account", step)
 	}
-	if err := os.Remove(t.flag(member)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	a, err := t.members.Get(member)
+	if err != nil {
 		return err
 	}
-	t.set(member, false)
+	if err := a.set(on); err != nil {
+		return err
+	}
+	t.members.Notify()
 	return nil
 }
 
-func (t *tones) Forget(_ context.Context, member string) error {
-	t.set(member, false)
-	return os.RemoveAll(filepath.Join(t.dir, "members", member))
+func (t *tones) Forget(_ context.Context, member string) error { return t.members.Forget(member) }
+
+func (a *account) isOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.on
 }
 
-// set records a member's state and raises the revision, which tells the
-// server to ask for status again.
-func (t *tones) set(member string, on bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+func (a *account) set(on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if on {
-		t.on[member] = true
-	} else {
-		delete(t.on, member)
+		if err := os.MkdirAll(filepath.Dir(a.flag), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(a.flag, nil, 0o600); err != nil {
+			return err
+		}
+	} else if err := os.Remove(a.flag); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	t.changed.Notify()
+	a.on = on
+	return nil
 }
 
 func (t *tones) ready(member string) error {

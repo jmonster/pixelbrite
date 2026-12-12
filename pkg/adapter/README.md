@@ -162,6 +162,11 @@ If you have member steps, keep each member's state separate by handle, and
 serve several members at once when each has their own account. Don't
 authenticate requests; the server decides who can make them.
 
+In Go, `adapter.Members` does this: it refuses a request without a valid
+handle, loads each member's account from `members/HANDLE` in your data folder
+the first time a request names them, deletes that folder on `DELETE /member`,
+and gives `Status` its change notice. `adapters/tones` uses it.
+
 ## HTTP requests
 
 Requests and responses are JSON unless noted. Errors use a 4xx or 5xx status
@@ -230,6 +235,9 @@ Kinds:
   List in `signed_in` exactly the cookies your own check requires
   (`adapter.SignedIn` reads the same list), so the jar the app sends is one
   you accept; leave it out when no cookie shows the sign-in.
+  `adapter.WebSignIn` keeps a member's jar in a file in their folder, refuses
+  one without a `signed_in` cookie, and keeps why the service signed them out
+  to show on the step until they sign in again.
 - `secret`: the person types a value, such as an API key.
 - `action`: a button. While `busy`, `detail` says what to do in the meantime.
 
