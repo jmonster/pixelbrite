@@ -548,9 +548,9 @@ func (c *checker) live(track adapter.Item) {
 		c.skip("live", "no track to play")
 		return
 	}
-	c.play("live", track.ID, 0)
+	c.play("live", track, 0)
 	if live != nil && live.Seek {
-		c.play("live seek", track.ID, 1000)
+		c.play("live seek", track, 1000)
 	}
 	if live != nil && live.Pace == adapter.PaceReader {
 		c.playToEnd(track)
@@ -581,7 +581,8 @@ func (c *checker) playToEnd(track adapter.Item) {
 	}
 }
 
-func (c *checker) play(check, id string, startMs int64) {
+func (c *checker) play(check string, track adapter.Item, startMs int64) {
+	id := track.ID
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	out := &audioCheck{want: c.opts.Audio, stop: cancel}
@@ -597,8 +598,13 @@ func (c *checker) play(check, id string, startMs int64) {
 		c.fail(check, "%s ended mid-frame after %d bytes", id, out.bytes)
 	case err != nil && ctx.Err() == nil:
 		c.fail(check, "%s failed after %s of audio: %v", id, out.seconds(), err)
+	case out.length > 0 && track.DurationMs > startMs && out.lengthOff(track.DurationMs-startMs) > time.Second:
+		c.fail(check, "%s stated a length of %s, but its duration_ms leaves %s", id, out.stated(), time.Duration(track.DurationMs-startMs)*time.Millisecond)
 	default:
 		c.ok(check, "%s at %g Hz: %s of audio in %s", id, out.rate, out.seconds(), elapsed.Round(time.Millisecond))
+		if out.length > 0 {
+			c.ok(check+" length", "%s stated %s", id, out.stated())
+		}
 	}
 }
 
@@ -607,12 +613,29 @@ type audioCheck struct {
 	want    time.Duration
 	stop    func()
 	rate    float64
+	length  int64 // the length stated, in frames
 	bytes   int64
 	partial []byte
 	problem string
 }
 
 func (a *audioCheck) SetRate(hz float64) { a.rate = hz }
+
+func (a *audioCheck) SetLength(frames int64) error {
+	a.length = frames
+	return nil
+}
+
+// stated is the stated length.
+func (a *audioCheck) stated() time.Duration {
+	return time.Duration(float64(a.length) / a.rate * float64(time.Second)).Round(time.Millisecond)
+}
+
+// lengthOff is how far the stated length is from ms.
+func (a *audioCheck) lengthOff(ms int64) time.Duration {
+	d := a.stated() - time.Duration(ms)*time.Millisecond
+	return max(d, -d)
+}
 
 func (a *audioCheck) Write(b []byte) (int, error) {
 	a.bytes += int64(len(b))

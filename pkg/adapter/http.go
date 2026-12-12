@@ -24,9 +24,10 @@ const (
 	rateHeader   = "Sample-Rate"
 	// Live audio records: a type byte, the payload's length as a uint32
 	// little-endian, then the payload.
-	recordAudio = 'a'
-	recordEnd   = 'e'
-	// maxEndRecord bounds an end record's JSON.
+	recordAudio  = 'a'
+	recordLength = 'l'
+	recordEnd    = 'e'
+	// maxEndRecord bounds an end or length record's JSON.
 	maxEndRecord = 64 << 10
 	pollWait     = 25 * time.Second
 	// pollMargin is how much longer than pollWait a long poll may take
@@ -247,6 +248,7 @@ type responsePCM struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
 	started bool
+	audio   bool // an audio record was sent
 }
 
 func (p *responsePCM) SetRate(hz float64) {
@@ -261,10 +263,28 @@ func (p *responsePCM) Write(b []byte) (int, error) {
 	if !p.started {
 		return 0, errors.New("adapter: Write before SetRate")
 	}
+	p.audio = true
 	if err := p.record(recordAudio, b); err != nil {
 		return 0, err
 	}
 	return len(b), nil
+}
+
+// SetLength sends the length record, which comes before any audio.
+func (p *responsePCM) SetLength(frames int64) error {
+	switch {
+	case !p.started:
+		return errors.New("adapter: SetLength before SetRate")
+	case p.audio:
+		return errors.New("adapter: SetLength after audio")
+	}
+	b, _ := json.Marshal(length{Frames: frames})
+	return p.record(recordLength, b)
+}
+
+// length is a length record's payload.
+type length struct {
+	Frames int64 `json:"frames"`
 }
 
 func (p *responsePCM) record(kind byte, payload []byte) error {
@@ -491,9 +511,11 @@ func (r *Remote) Play(ctx context.Context, member, id string, startMs int64, out
 }
 
 // readRecords copies audio records into out until the end record, which
-// says whether the track played through. Records of other types are skipped.
+// says whether the track played through, and passes a length record before
+// the audio to out (see LengthSetter). Records of other types are skipped.
 func readRecords(ctx context.Context, r *bufio.Reader, out PCM) error {
 	var head [5]byte
+	audio := false
 	for {
 		if _, err := io.ReadFull(r, head[:]); err != nil {
 			return truncated(ctx, err)
@@ -501,8 +523,27 @@ func readRecords(ctx context.Context, r *bufio.Reader, out PCM) error {
 		n := int64(binary.LittleEndian.Uint32(head[1:]))
 		switch head[0] {
 		case recordAudio:
+			audio = true
 			if _, err := io.CopyN(out, r, n); err != nil {
 				return truncated(ctx, err)
+			}
+		case recordLength:
+			if n > maxEndRecord {
+				return fmt.Errorf("the adapter's length record is %d bytes, more than %d", n, maxEndRecord)
+			}
+			b := make([]byte, n)
+			if _, err := io.ReadFull(r, b); err != nil {
+				return truncated(ctx, err)
+			}
+			var l length
+			switch {
+			case json.Unmarshal(b, &l) != nil || l.Frames <= 0:
+				return fmt.Errorf("the adapter's length record %q states no length", b)
+			case audio:
+				return errors.New("the adapter stated the length after its audio")
+			}
+			if err := SetLength(out, l.Frames); err != nil {
+				return err
 			}
 		case recordEnd:
 			if n > maxEndRecord {

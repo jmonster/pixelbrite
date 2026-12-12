@@ -336,6 +336,13 @@ Play the track and return when it ends.
   4-byte little-endian unsigned integer, and the payload:
   - `a`: audio, the next bytes of interleaved stereo float32 little-endian
     frames.
+  - `l`, optional: the exact length of the audio this play sends, before the
+    first `a` record. Its payload is a JSON object, `{"frames": N}`, N frames
+    at the `Sample-Rate`. State it when your service's own player tells you
+    the track's length more exactly than `duration_ms` (services often list
+    whole seconds): the server cuts audio past it and pads a short ending with
+    silence, so a track's timeline is exact. In Go, call `adapter.SetLength`
+    after `SetRate` and before the first `Write`.
   - `e`: the end, always the last record. Its payload is a JSON object: `{}`
     when the track played to the end, or `{"message": "..."}` when it failed.
 

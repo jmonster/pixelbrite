@@ -38,7 +38,7 @@ func TestCheckPassesTheFixtureThroughEveryCapability(t *testing.T) {
 		t.Errorf("%d failures: %+v", failures, findings)
 	}
 	got := outcomes(findings)
-	for _, check := range []string{"manifest", "handshake", "status", "member status", "setup", "search", "browse", "browse album", "lyrics", "continuation", "live", "reset", "forget"} {
+	for _, check := range []string{"manifest", "handshake", "status", "member status", "setup", "search", "browse", "browse album", "lyrics", "continuation", "live", "live length", "reset", "forget"} {
 		if got[check] != OK {
 			t.Errorf("%s = %q, want ok; findings %+v", check, got[check], findings)
 		}
@@ -87,7 +87,7 @@ func TestCheckReportsEveryFailureInOnePass(t *testing.T) {
 		}
 	}
 	all := strings.Join(failed, "\n")
-	for _, want := range []string{"audience", "has no title", "before the line above it"} {
+	for _, want := range []string{"audience", "has no title", "before the line above it", "stated a length of 10s"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("failures do not mention %q:\n%s", want, all)
 		}

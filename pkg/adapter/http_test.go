@@ -22,7 +22,9 @@ type fakeAdapter struct {
 	mu      sync.Mutex
 	keys    map[string]string
 	changed Notifier
-	failAt  int // Play fails after this many frames when positive
+	failAt  int   // Play fails after this many frames when positive
+	length  int64 // Play states this length when positive, and again after its audio when lateLength
+	late    bool
 	played  []string
 }
 
@@ -113,6 +115,11 @@ func (f *fakeAdapter) Play(_ context.Context, member, id string, startMs int64, 
 		return err
 	}
 	out.SetRate(48000)
+	if f.length > 0 && !f.late {
+		if err := SetLength(out, f.length); err != nil {
+			return err
+		}
+	}
 	frame := make([]byte, 8)
 	for i := 0; i < 4; i++ {
 		if f.failAt > 0 && i == f.failAt {
@@ -123,6 +130,9 @@ func (f *fakeAdapter) Play(_ context.Context, member, id string, startMs int64, 
 		if _, err := out.Write(frame); err != nil {
 			return err
 		}
+	}
+	if f.late {
+		return SetLength(out, f.length)
 	}
 	return nil
 }
@@ -350,5 +360,42 @@ func TestSearchCarriesTheKindsAskedForToAnAdapterThatTakesThem(t *testing.T) {
 	items, err = serve(t, plain, allCapabilities()).SearchKinds(ctx, "ana", "song", []string{KindAlbum})
 	if err != nil || len(items) != 1 || items[0].Kind != KindTrack {
 		t.Errorf("SearchKinds on a plain searcher = %+v, %v", items, err)
+	}
+}
+
+// measured is a capture that takes the stated length.
+type measured struct {
+	capture
+	length       int64
+	lengthBefore int // bytes of audio received before the length
+}
+
+func (m *measured) SetLength(frames int64) error {
+	m.length, m.lengthBefore = frames, m.Len()
+	return nil
+}
+
+func TestTheStatedLengthArrivesBeforeTheAudio(t *testing.T) {
+	ctx := context.Background()
+	src := newFake()
+	if err := src.Setup(ctx, "ana", "key", "k"); err != nil {
+		t.Fatal(err)
+	}
+	src.length = 4
+	remote := serve(t, src, allCapabilities())
+	var m measured
+	if err := remote.Play(ctx, "ana", "1", 0, &m); err != nil || m.length != 4 || m.lengthBefore != 0 || m.Len() != 32 {
+		t.Errorf("Play = %v; length %d after %d bytes, %d bytes in all", err, m.length, m.lengthBefore, m.Len())
+	}
+	// A PCM that takes no length plays as before.
+	var c capture
+	if err := remote.Play(ctx, "ana", "1", 0, &c); err != nil || c.Len() != 32 {
+		t.Errorf("Play without a length = %v, %d bytes", err, c.Len())
+	}
+	// A length stated after the audio fails the play where it was stated.
+	src.late = true
+	var late measured
+	if err := remote.Play(ctx, "ana", "1", 0, &late); err == nil || !strings.Contains(err.Error(), "SetLength after audio") || late.length != 0 {
+		t.Errorf("a late length = %v, length %d", err, late.length)
 	}
 }

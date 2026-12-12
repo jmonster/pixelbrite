@@ -198,6 +198,25 @@ type PCM interface {
 	SetRate(hz float64)
 }
 
+// LengthSetter is a PCM that takes the exact length of the audio a play
+// sends, in frames at the rate set. A live player that reads the length from
+// its service's own player states it once, after SetRate and before its
+// first audio; see SetLength. The server then cuts capture past it and pads a
+// short ending with silence, so its timeline is exact rather than the whole
+// seconds services often list.
+type LengthSetter interface {
+	SetLength(frames int64) error
+}
+
+// SetLength states the length of the audio a play sends on out, when out
+// takes it.
+func SetLength(out PCM, frames int64) error {
+	if l, ok := out.(LengthSetter); ok && frames > 0 {
+		return l.SetLength(frames)
+	}
+	return nil
+}
+
 var (
 	// ErrNoLyrics means the adapter has no lyrics for a track.
 	ErrNoLyrics = errors.New("no lyrics")

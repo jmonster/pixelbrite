@@ -163,6 +163,16 @@ func (f *fixture) Play(ctx context.Context, member, id string, startMs int64, ou
 		return err
 	}
 	out.SetRate(48000)
+	if id != "endless" {
+		// A finite track states its length: Frames, or ten seconds when broken.
+		length := int64(Frames)
+		if f.broken {
+			length = 480000
+		}
+		if err := adapter.SetLength(out, length); err != nil {
+			return err
+		}
+	}
 	frame := make([]byte, 8)
 	for i := 0; id == "endless" || i < Frames; i++ {
 		if ctx.Err() != nil {
