@@ -63,7 +63,7 @@ The server provides these programs to adapters that list them in `requires`:
 
 | Name | Program |
 |---|---|
-| `chrome` | Google Chrome. The server installs one copy, shared by every adapter that requires it, when the owner presses the install step it adds to your status; it uses the Chrome already installed on the computer when there is one. |
+| `chrome` | Google Chrome, at the one version the server pins. The server installs one copy, shared by every adapter that requires it, when the owner presses the install step it adds to your status. |
 
 The program's path reaches you in the environment variable `PIXELBRITE_` and
 the name in capitals, hyphens as underscores: `PIXELBRITE_CHROME`. It is unset

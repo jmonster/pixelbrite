@@ -53,9 +53,8 @@ func Chrome() string { return os.Getenv(adapter.RequirementEnv(adapter.RequireCh
 
 // args start Chrome on profile with the DevTools protocol on fds 3 and 4.
 // Pages play without a click, and a minimized or covered window keeps its
-// timers. Chrome never installs or wakes Google's updater: the server keeps
-// its own copy current, and a Chrome the owner installed is kept current by
-// the owner's own launches of it.
+// timers. Chrome never installs or wakes Google's updater: the server
+// installs the Chrome version it pins.
 func args(profile string, extra []string) []string {
 	return append([]string{
 		"--user-data-dir=" + profile,
