@@ -105,6 +105,10 @@ func (c *checker) run(path string) {
 	if !ok || !c.readManifest(dir) {
 		return
 	}
+	if app := c.manifest.App; app != nil { // nothing here runs without a game host
+		c.ok("app", "%s with the profile %s", app.Image, app.Profile)
+		return
+	}
 	c.programs(dir)
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()

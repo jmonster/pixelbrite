@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,35 @@ type Manifest struct {
 	// Updates is the https:// address of the index a server installed
 	// without an address of its own (one it ships with) updates from.
 	Updates string `json:"updates,omitempty"`
+	// App makes the package a Linux app, which the server's game host runs on
+	// a display of its own. There is no adapter to run in one, so it has no
+	// capabilities, live section, programs or requirements.
+	App *App `json:"app,omitempty"`
+}
+
+// App is what a game host needs to run a Linux app.
+type App struct {
+	// Image is the app's container image, pinned by its digest:
+	// NAME@sha256:DIGEST.
+	Image string `json:"image"`
+	// Profile names what the app may use. The host defines the profiles, and
+	// an app can't ask for more than one of them gives.
+	Profile string `json:"profile"`
+	// Size is how many bytes of the image are downloaded, which owners see
+	// before they install the app and as it arrives.
+	Size int64 `json:"size,omitempty"`
+}
+
+// UnmarshalJSON refuses a field it doesn't know, since a package that asks
+// for one must not seem to get it.
+func (a *App) UnmarshalJSON(b []byte) error {
+	type fields App
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode((*fields)(a)); err != nil {
+		return fmt.Errorf("app: %w", err)
+	}
+	return nil
 }
 
 // RequireChrome is Google Chrome, which the server installs once for every
@@ -66,7 +96,10 @@ type Live struct {
 	Seek    bool `json:"seek"`
 }
 
-var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var (
+	idPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	imagePattern = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$`)
+)
 
 // ReservedID names the server's own music among the sources features use;
 // no adapter may take it.
@@ -107,6 +140,14 @@ func (m Manifest) Validate() error {
 	if strings.TrimSpace(m.Version) == "" {
 		errs = append(errs, errors.New("version is empty"))
 	}
+	if m.Updates != "" {
+		if u, err := url.Parse(m.Updates); err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, fmt.Errorf("updates %q is not an https:// address", m.Updates))
+		}
+	}
+	if m.App != nil {
+		return errors.Join(append(errs, m.validateApp()...)...)
+	}
 	if _, ok := m.Capabilities[CapStatus]; !ok {
 		errs = append(errs, fmt.Errorf("capabilities lack %q, which every adapter serves", CapStatus))
 	}
@@ -124,11 +165,6 @@ func (m Manifest) Validate() error {
 	if len(m.Programs) == 0 {
 		errs = append(errs, errors.New("programs is empty"))
 	}
-	if m.Updates != "" {
-		if u, err := url.Parse(m.Updates); err != nil || u.Scheme != "https" || u.Host == "" {
-			errs = append(errs, fmt.Errorf("updates %q is not an https:// address", m.Updates))
-		}
-	}
 	seen := map[string]bool{}
 	for _, name := range m.Requires {
 		switch {
@@ -145,6 +181,22 @@ func (m Manifest) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (m Manifest) validateApp() (errs []error) {
+	if len(m.Capabilities) > 0 || m.Live != nil || len(m.Programs) > 0 || len(m.Requires) > 0 {
+		errs = append(errs, errors.New("an app has no capabilities, live section, programs or requirements"))
+	}
+	if !imagePattern.MatchString(m.App.Image) {
+		errs = append(errs, fmt.Errorf("app image %q is not pinned as NAME@sha256:DIGEST", m.App.Image))
+	}
+	if !idPattern.MatchString(m.App.Profile) {
+		errs = append(errs, fmt.Errorf("app profile %q is not lowercase letters, digits and hyphens", m.App.Profile))
+	}
+	if m.App.Size < 0 {
+		errs = append(errs, errors.New("app size is negative"))
+	}
+	return errs
 }
 
 // Program returns the path of the program for this platform inside dir, or

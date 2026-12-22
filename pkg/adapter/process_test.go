@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -127,6 +128,30 @@ func TestManifestValidateReportsEveryProblem(t *testing.T) {
 	good.Programs = map[string]string{"plan9-mips": "x"}
 	if _, err := good.Program(t.TempDir()); err == nil || !strings.Contains(err.Error(), "no program for "+Platform()) {
 		t.Errorf("Program for another platform = %v", err)
+	}
+}
+
+func TestAnAppNamesAPinnedImageAndAProfileAndNothingElse(t *testing.T) {
+	image := "ghcr.io/games-on-whales/steam@sha256:" + strings.Repeat("0", 64)
+	app := Manifest{ID: "steam", Name: "Steam", Version: "1.0", App: &App{Image: image, Profile: "steam"}}
+	if err := app.Validate(); err != nil {
+		t.Errorf("good app: %v", err)
+	}
+	for want, change := range map[string]func(*Manifest){
+		"pinned":       func(m *Manifest) { m.App.Image = "ghcr.io/games-on-whales/steam:edge" },
+		"profile":      func(m *Manifest) { m.App.Profile = "" },
+		"capabilities": func(m *Manifest) { m.Programs = map[string]string{Platform(): "steam"} },
+		"name is":      func(m *Manifest) { m.Name = "" },
+	} {
+		m := app
+		m.App = &App{Image: image, Profile: "steam"}
+		change(&m)
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Validate = %v, want it to mention %s", err, want)
+		}
+	}
+	if err := json.Unmarshal([]byte(`{"app": {"image": "x", "profile": "steam", "capAdd": ["SYS_ADMIN"]}}`), new(Manifest)); err == nil || !strings.Contains(err.Error(), "capAdd") {
+		t.Errorf("a container option was read as %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,19 @@ func TestCheckReportsAnUnreadableManifest(t *testing.T) {
 	failures, findings := runCheck(t, dir, nil)
 	if failures < 4 { // id, name, version, status capability, programs
 		t.Errorf("%d failures for a bare manifest: %+v", failures, findings)
+	}
+}
+
+func TestCheckReadsAnAppWithoutRunningIt(t *testing.T) {
+	dir := t.TempDir()
+	app := `{"id": "steam", "name": "Steam", "version": "1.0", "app": {"image": "ghcr.io/apps/steam@sha256:` + strings.Repeat("a", 64) + `", "profile": "steam"%s}}`
+	for extra, want := range map[string]int{"": 0, `, "privileged": true`: 1} {
+		if err := os.WriteFile(filepath.Join(dir, "adapter.json"), fmt.Appendf(nil, app, extra), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if failures, findings := runCheck(t, dir, nil); failures != want {
+			t.Errorf("%d failures with %q: %+v", failures, extra, findings)
+		}
 	}
 }
 
