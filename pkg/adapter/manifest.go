@@ -49,6 +49,10 @@ type Manifest struct {
 	// a display of its own. There is no adapter to run in one, so it has no
 	// capabilities, live section, programs or requirements.
 	App *App `json:"app,omitempty"`
+	// Emulator makes the package one that plays games, which the server's game
+	// host runs. Like an app it has no capabilities, live section, programs or
+	// requirements.
+	Emulator *Emulator `json:"emulator,omitempty"`
 }
 
 // App is what a game host needs to run a Linux app.
@@ -145,8 +149,13 @@ func (m Manifest) Validate() error {
 			errs = append(errs, fmt.Errorf("updates %q is not an https:// address", m.Updates))
 		}
 	}
-	if m.App != nil {
+	switch {
+	case m.App != nil && m.Emulator != nil:
+		return errors.Join(append(errs, errors.New("a package is an app or an emulator, not both"))...)
+	case m.App != nil:
 		return errors.Join(append(errs, m.validateApp()...)...)
+	case m.Emulator != nil:
+		return errors.Join(append(errs, m.validateEmulator()...)...)
 	}
 	if _, ok := m.Capabilities[CapStatus]; !ok {
 		errs = append(errs, fmt.Errorf("capabilities lack %q, which every adapter serves", CapStatus))

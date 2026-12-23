@@ -15,6 +15,7 @@ import (
 
 const usageTemplate = `usage: PROGRAM spec
        PROGRAM check [-query TEXT] [-setup STEP=VALUE]... [-audio DURATION] [-data DIR] [-quiet] PATH
+       PROGRAM check [-game FILE] [-quiet] PATH
 
 spec prints the adapter spec this program implements.
 
@@ -24,6 +25,9 @@ steps first: owner steps for the server, member steps for the check's member.
 -data keeps the adapter's data in DIR between checks: the member stays set up,
 done steps are not redone, and the member is neither reset nor forgotten, so a
 check against a real account is the same member in the same browser each run.
+For an emulator, -game is a game file it plays: the check runs it with the
+buttons pressed in turn, starts it again with its save, and compares what
+follows a save state with what followed it before. That needs a C compiler.
 It exits 1 if anything fails.`
 
 // setupValues collects repeated -setup STEP=VALUE flags.
@@ -58,6 +62,7 @@ func Command(program string, args []string, stdout, stderr io.Writer) int {
 	setup := setupValues{}
 	query := flags.String("query", "", "what the search check asks for")
 	audio := flags.Duration("audio", 3*time.Second, "how much live audio the play check reads")
+	game := flags.String("game", "", "the game file that an emulator plays")
 	quiet := flags.Bool("quiet", false, "leave out the adapter's own log")
 	data := flags.String("data", "", "keep the adapter's data in this folder between checks")
 	flags.Var(setup, "setup", "complete a setup step first, STEP=VALUE (repeatable)")
@@ -70,7 +75,7 @@ func Command(program string, args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	opts := Options{Query: *query, Setup: setup, Audio: *audio, Stderr: stderr, Data: *data}
+	opts := Options{Query: *query, Setup: setup, Audio: *audio, Stderr: stderr, Data: *data, Game: *game}
 	if *quiet {
 		opts.Stderr = nil
 	}

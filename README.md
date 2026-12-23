@@ -79,3 +79,22 @@ Settings › Adapters.
 
 [examples/python](examples/python) is the same kind of adapter in Python,
 using only the standard library.
+
+### Emulators
+
+An adapter can also be an emulator, which adds a console to your games. It is a
+[libretro](https://docs.libretro.com) core and an `adapter.json` that names the
+games it plays. Pixel Brite streams them to every app and keeps their saves.
+
+[adapters/gameboy](adapters/gameboy) is a Game Boy, with
+[SameBoy](https://github.com/LIJI32/SameBoy) inside. To build it and play its
+test game:
+
+```
+cd adapters/gameboy && make && make test.gb && pixelbrite-adapter check -game test.gb .
+```
+
+The check plays the game with its buttons pressed, starts it again with its
+save, and goes back to a save state, and says what is wrong with the picture,
+sound, controls, saves or states. The [spec](pkg/adapter/README.md#emulators)
+says what the emulator of another console needs.

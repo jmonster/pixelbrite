@@ -1,6 +1,6 @@
 // Package check tests an adapter against the spec in README.md without a
-// server: it runs the adapter, calls every capability it declares, and
-// reports each problem.
+// server: it runs the adapter, calls every capability it declares, or plays a
+// game with the emulator it brings, and reports each problem.
 package check
 
 import (
@@ -9,11 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,8 @@ type Options struct {
 	Setup map[string]string
 	// Audio is how much live audio the play check reads.
 	Audio time.Duration
+	// Game is the game file that an emulator plays.
+	Game string
 	// Stderr receives the adapter's stderr; nil discards it.
 	Stderr io.Writer
 	// Data, when set, is the adapter's data folder, kept between checks: the
@@ -109,7 +112,14 @@ func (c *checker) run(path string) {
 		c.ok("app", "%s with the profile %s", app.Image, app.Profile)
 		return
 	}
-	c.programs(dir)
+	if c.manifest.Emulator != nil {
+		c.emulator(dir, work)
+		return
+	}
+	if err := pack.MarkPrograms(dir, c.manifest); err != nil {
+		c.fail("programs", "%v", err)
+	}
+	c.carried("programs", dir, c.manifest.Programs)
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	// Programs the server provides come from this environment, as the
@@ -273,22 +283,14 @@ func (c *checker) readManifest(dir string) bool {
 	return true
 }
 
-func (c *checker) programs(dir string) {
-	if err := pack.MarkPrograms(dir, c.manifest); err != nil {
-		c.fail("programs", "%v", err)
-	}
-	platforms := make([]string, 0, len(c.manifest.Programs))
-	for platform := range c.manifest.Programs {
-		platforms = append(platforms, platform)
-	}
-	sort.Strings(platforms)
-	for _, platform := range platforms {
-		rel := c.manifest.Programs[platform]
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+// carried reports the platforms whose file the package lacks.
+func (c *checker) carried(check, dir string, files map[string]string) {
+	for _, platform := range slices.Sorted(maps.Keys(files)) {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(files[platform]))); err != nil {
 			if platform == adapter.Platform() {
-				c.fail("programs", "%s names %s, which the package lacks", platform, rel)
+				c.fail(check, "%s names %s, which the package lacks", platform, files[platform])
 			} else { // packages served through an index often carry one platform
-				c.skip("programs", "this package carries no program for %s", platform)
+				c.skip(check, "this package carries nothing for %s", platform)
 			}
 		}
 	}

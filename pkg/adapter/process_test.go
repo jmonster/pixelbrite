@@ -155,6 +155,47 @@ func TestAnAppNamesAPinnedImageAndAProfileAndNothingElse(t *testing.T) {
 	}
 }
 
+func TestAnEmulatorNamesACoreAndTheConsolesItPlays(t *testing.T) {
+	read := func(change string) (Manifest, error) {
+		var m Manifest
+		err := json.Unmarshal([]byte(`{"id": "melonds", "name": "Nintendo DS", "version": "1.4.0", "emulator": {"systems": ["nds"],
+			"cores": {"`+Platform()+`": "melonds.so"}, "states": "1", "screens": [{"x": 0, "y": 192, "width": 256, "height": 192, "touch": true}]`+change+`}}`), &m)
+		if err == nil {
+			err = m.Validate()
+		}
+		return m, err
+	}
+	m, err := read("")
+	if err != nil {
+		t.Fatalf("a good emulator: %v", err)
+	}
+	if !m.Emulator.Opens("Game (USA).NDS") || m.Emulator.Opens("Game.gba") || m.Emulator.Opens("nds") {
+		t.Errorf("it opens %v", m.Emulator.Extensions())
+	}
+	if _, err := m.Core(t.TempDir()); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("Core without the file = %v", err)
+	}
+	for change, want := range map[string]string{
+		`, "systems": ["nintendo-ds"]`:                             "not one Pixel Brite knows",
+		`, "systems": []`:                                          "systems is empty",
+		`, "files": [".nds"]`:                                      "not an extension",
+		`, "cores": {"linux-amd64": "../melonds.so"}`:              "linux-amd64",
+		`, "states": "", "rewind": true`:                           "rewind needs states",
+		`, "screens": [{"x": 0, "y": 0, "width": 0, "height": 1}]`: "screen 1",
+		`, "players": 5`:                                           "players",
+		`, "simultaneous": 9`:                                      "simultaneous",
+		`, "firmware": []`:                                         "firmware",
+	} {
+		if _, err := read(change); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("with%s: %v, want it to mention %s", change, err, want)
+		}
+	}
+	m.Programs = map[string]string{Platform(): "melonds"}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "programs") {
+		t.Errorf("an emulator with a program: %v", err)
+	}
+}
+
 // testPackage is an adapter folder whose program is this test binary,
 // speaking status versions speaks.
 func testPackage(t *testing.T, speaks string, declared map[string]Versions) (string, Manifest) {

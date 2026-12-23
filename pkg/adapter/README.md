@@ -3,7 +3,9 @@
 An adapter adds a source to a Pixel Brite server, such as a streaming service.
 The server runs it as a separate program and asks it over HTTP for search
 results, lists, lyrics, what to play next, and audio. The apps show its setup
-steps.
+steps. An adapter can also be an emulator that plays another console's games:
+that is a package of a different kind, which [Emulators](#emulators) describes
+in full.
 
 Adapters don't know about Pixel Brite's features. Music, Karaoke and the rest
 use whatever adapters provide. Make one adapter per source and name it after
@@ -371,3 +373,148 @@ Play the track and return when it ends.
 | `pace` | `reader`: you produce audio as fast as the server reads it, and the connection's flow control paces you. `realtime`: you produce audio at playback speed no matter what, and anything the server hasn't read within your buffer is lost. |
 | `streams` | How many tracks you can play at once for one member; 0 means no limit. The server refuses more, across all features. |
 | `seek` | Whether `/play` takes `start_ms`. Without it, tracks play from the start. |
+
+## Emulators
+
+An adapter can also be an emulator, which adds a console to the server's
+games. It has no program and answers no requests. It brings a
+[libretro](https://docs.libretro.com) core, the form most emulators come in,
+and the server's game host runs it: the host streams the picture and sound to
+the apps, passes on their controllers, and keeps each game's save. Once a
+server's owner has installed it, that console's games play in every app that
+plays games.
+
+```json
+{
+  "id": "gameboy",
+  "name": "Game Boy",
+  "version": "1.0.0",
+  "emulator": {
+    "systems": ["gb", "gbc"],
+    "cores": {"darwin-arm64": "gameboy_libretro.dylib", "linux-amd64": "gameboy_libretro.so"},
+    "states": "1",
+    "rewind": true,
+    "simultaneous": 8
+  }
+}
+```
+
+`id`, `name`, `version` and `updates` mean what they mean for any adapter, and
+[packages](#packages) are the same. There are no `capabilities`, `live`,
+`programs` or `requires`. `adapters/gameboy` is this one, complete.
+
+| `emulator` field | Meaning |
+|---|---|
+| `systems` | The [consoles](#consoles) whose games it plays. |
+| `files` | Optional. The extensions of the game files it opens, in lower case and without the dot. Without it, those listed for its consoles. |
+| `cores` | The core's path in the folder for each platform you support: `darwin-arm64`, `darwin-amd64` and `linux-amd64`. |
+| `states` | Optional. A name for the form of the core's save states, such as its version. The host restores a state only in a core that has the same name for it, so change it when older states no longer load. Without it, players have no save states, and each session starts from the game's own save. |
+| `rewind` | Optional. `true` if a state is small and quick enough to make one every frame, in at most 4 ms. Players can then go back. |
+| `support` | Optional. A folder in the package with the files that the core looks for in its system directory. |
+| `options` | Optional. The core's own options, by name, for those that should not have their default. |
+| `screens` | Optional, for a console with more than one screen. See [Screens](#screens). |
+| `players` | Optional. How many controllers the core reads, up to 4. Without it, 1. |
+| `controller` | Optional. The number of the libretro device each player holds, for a core that doesn't use the standard one, the RetroPad (1). |
+| `simultaneous` | Optional. How many of its games the server runs at once, up to 8, until its owner chooses. Without it, 1. |
+
+A server refuses an emulator with a field it doesn't know, rather than run it
+without what the field asks for.
+
+An emulator that an owner installs plays its consoles' games from then on,
+also where Pixel Brite has an emulator of its own. Each emulator keeps saves of
+its own, so a game starts without those from the other, which has them again
+once this one is turned off or removed.
+
+### Consoles
+
+| ID | Console | Extensions |
+|---|---|---|
+| `nes` | NES | `nes`, `fds` |
+| `snes` | Super Nintendo | `sfc`, `smc` |
+| `n64` | Nintendo 64 | `z64`, `n64`, `v64` |
+| `gamecube` | GameCube | `iso`, `gcm`, `gcz`, `rvz`, `wia`, `ciso` |
+| `wii` | Wii | `iso`, `wbfs`, `gcz`, `rvz`, `wia`, `ciso` |
+| `wiiu` | Wii U | `wud`, `wux` |
+| `gb` | Game Boy | `gb`, `gbc` |
+| `gbc` | Game Boy Color | `gbc`, `gb` |
+| `gba` | Game Boy Advance | `gba` |
+| `nds` | Nintendo DS | `nds` |
+| `3ds` | Nintendo 3DS | `3ds`, `cci`, `cxi`, `3dsx`, `cia` |
+| `gamewatch` | Game & Watch | `mgw` |
+| `genesis` | Sega Genesis | `gen`, `md`, `smd` |
+| `sms` | Sega Master System | `sms` |
+| `gg` | Sega Game Gear | `gg` |
+| `32x` | Sega 32X | `32x` |
+| `saturn` | Sega Saturn | `chd` |
+| `dreamcast` | Dreamcast | `chd` |
+| `psx` | PlayStation | `chd`, `pbp` |
+| `ps2` | PlayStation 2 | `iso`, `chd`, `cso` |
+| `psp` | PSP | `iso`, `cso`, `chd`, `pbp` |
+| `pce` | TurboGrafx-16 | `pce` |
+| `a26` | Atari 2600 | `a26` |
+| `a78` | Atari 7800 | `a78` |
+
+### Screens
+
+`screens` says where the console's screens are in the one picture the core
+draws. The apps cut them out and place them to fit the display:
+
+```json
+"screens": [
+  {"x": 0, "y": 0, "width": 256, "height": 192},
+  {"x": 0, "y": 192, "width": 256, "height": 192, "touch": true}
+]
+```
+
+Any unit will do, because together the screens have to fill the picture. A core
+that draws at four times the size needs no other numbers. Set the core's
+options so that it always draws this layout, with no gap and no border.
+`touch` marks the screen a player touches.
+
+### What the game host does
+
+The host is an ordinary libretro front end with these limits:
+
+- **One game to a process.** The core is loaded for each game and never loads a
+  second one. It must not open windows or start programs, and it writes only in
+  its save directory. A game in a ZIP is unpacked for it, unless `files` has
+  `zip`.
+- **Picture.** Draw with the CPU in any of libretro's three pixel formats, or
+  ask for a graphics card with `SET_HW_RENDER`: OpenGL's core profile up to 4.1
+  (4.5 on Linux) or Vulkan, with a `create_device` in the negotiation
+  interface. The host sizes the picture to each player's stream, so draw at the
+  size the console looks best at, up to 4096 pixels high with the CPU and 8192
+  with a graphics card.
+- **Sound.** Any sample rate. The number of samples has to match it.
+- **Controllers.** The RetroPad with its sticks and triggers, rumble, and
+  `RETRO_DEVICE_POINTER` for the touch screen. There is no keyboard, mouse or
+  light gun.
+- **Saves.** The host keeps `RETRO_MEMORY_SAVE_RAM`, `RETRO_MEMORY_RTC` and
+  every file in the save directory: for each game up to 64 MB, which have to
+  compress to 8. It reads them while the game runs and once more after
+  `retro_unload_game`. In the next session the files are back before
+  `retro_load_game` and the memory right after it, and the game may run on
+  another computer.
+- **States.** A state is what `retro_serialize` writes, and it has to be the
+  whole console: after `retro_unserialize`, also in a new process, the same
+  buttons must give the same picture and sound.
+- **Achievements.** RetroAchievements reads the console's memory from
+  `SET_MEMORY_MAPS`, or else from `RETRO_MEMORY_SYSTEM_RAM`.
+- **Errors.** When `retro_load_game` returns false, the player reads the last
+  line the core logged as an error. Say what is wrong with the file.
+- **Not there.** Disc control, subsystems, the virtual file system, cameras,
+  microphones and netplay. A core has to do without them.
+
+On macOS a core has to run on macOS 14 and be signed, for which the ad hoc
+signature that the linker makes is enough. On Linux it has the C and C++
+libraries of Ubuntu 25.04 (glibc 2.41) and zlib. Link anything else statically.
+
+### Checking an emulator
+
+`pixelbrite-adapter check -game FILE PATH` plays a game with the core for this
+computer, without a server. It presses the buttons in turn, starts the game
+again with its save, and compares what follows a save state with what followed
+it before, also in a new process. It needs a C compiler. Choose a game that
+within 12 seconds shows something, makes a sound and saves. The check draws
+with the CPU: of a core that can draw only with a graphics card, it checks what
+the core says of itself.
