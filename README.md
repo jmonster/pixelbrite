@@ -44,6 +44,7 @@ your library from it at home or away. It is free to use. Get it at
 - **[Watch Together](https://pixelbrite.site/en/watch-together/).** Watch the same thing across screens.
 - **[Siri](https://pixelbrite.site/en/siri/).** Ask for an artist, album, song, movie or show on iPhone, iPad or CarPlay.
 - **[Away from home](https://pixelbrite.site/en/web-dashboard/).** Each server gets its own HTTPS address, with no domain, certificate or router setup.
+- **[Your other computers](https://pixelbrite.site/en/pixel-satellite/).** Run the server on a NAS and let your gaming PC remove the vocals for Karaoke. An old phone or a Raspberry Pi can play your music on the stereo.
 - **[Coming from Plex or Jellyfin](https://pixelbrite.site/en/migrate/).** Import your libraries with their matches, artwork, watched status, resume progress and playlists.
 - **[Fast browsing](https://pixelbrite.site/en/library/).** The whole catalog syncs to each Apple device, so browsing, search, sorting and filtering are fast and work offline.
 - **Privacy.** We don't sell personal data or build advertising profiles.
