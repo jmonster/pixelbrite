@@ -1,10 +1,35 @@
 Required Notice: Copyright Pixel Brite (https://pixelbrite.site)
-Licensor Line of Business: Pixel Brite, a media server and apps for movies, TV, music and games (https://pixelbrite.site)
+Licensor Line of Business: Pixel Brite, a media server and apps for movies, TV, live TV and recording, music, concerts, karaoke, music discovery, podcasts, audiobooks, books, comics, photos, games and other media, with casting, multiroom audio, watching together, captions and speech recognition, video enhancement, photo backup, network storage, remote access, media catalogs and adapters for other sources (https://pixelbrite.site)
+Licensor Line of Business: Pixel Brite OS, an operating system for media servers and network storage, including RAID and other protection against drive failure (https://pixelbrite.site)
+Licensor Line of Business: Pixel Satellite, software that lets other computers do work for a media server and play its music (https://pixelbrite.site)
+Licensor Line of Business: Pixel Brite Link, software that connects devices directly with end-to-end encryption (https://github.com/jmonster/pixelbrite/tree/main/link)
+Licensor Line of Business: Clanker, apps for running and steering coding agents, including dictation, alerts and syncing between devices (https://github.com/jmonster/clanker)
 
-Additional permission: You may use this software to make, share and sell adapters for Pixel Brite, including adapters for sources the licensor's own adapters also cover.
+Additional permission: Subject to the AI company exclusion below, you may use this software to make, share and sell adapters for Pixel Brite, including adapters for sources the licensor's own adapters also cover.
 
-# PolyForm Shield License 1.0.0
+# Pixel Brite Source License 1.0
 
+The software in `link/` is governed by its own LICENSE.
+
+This license incorporates the PolyForm Shield 1.0.0 terms below with the following additional conditions. They apply to every grant and additional permission and control if any terms conflict.
+
+## AI company exclusion
+
+Excluded parties receive no rights under this license. They may not use any part of the software for any purpose, directly or indirectly, including internal use, research, commercial use, testing, indexing, inference, training, fine-tuning or evaluation.
+
+An **excluded party** is any of the following:
+
+- Anthropic, PBC, OpenAI, or any other company that develops, trains, commissions, operates, licenses, distributes or offers artificial intelligence models, products or services, including large language models.
+- Any affiliate of such a company, or any successor to its AI business.
+- Anyone acting for or on behalf of any of the above, including employees, agents, contractors and subcontractors, while acting in that capacity.
+
+A company does not become an excluded party solely by using third-party AI tools. You may not provide the software to an excluded party for its use, arrange for an excluded party to process it, or exercise any rights under this license on an excluded party's behalf. The licensor expressly reserves all text and data mining rights against excluded parties to the extent permitted by law.
+
+These conditions cover source code, compiled code, documentation and copies or modifications of any of them. They do not alter the licenses of third-party material. You must give recipients the complete text of this license, including these conditions. A link to the standard PolyForm Shield terms alone does not satisfy the notice requirement.
+
+## Base terms
+
+PolyForm Shield License 1.0.0
 <https://polyformproject.org/licenses/shield/1.0.0>
 
 ## Acceptance

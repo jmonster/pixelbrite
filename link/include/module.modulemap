@@ -1,0 +1,9 @@
+module PixelBriteLink {
+  header "pixelbrite_link.h"
+  link "resolv"
+  link framework "CoreFoundation"
+  link framework "Network"
+  link framework "Security"
+  link framework "SystemConfiguration"
+  export *
+}

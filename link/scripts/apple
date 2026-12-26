@@ -1,0 +1,16 @@
+#!/bin/bash
+# Builds PixelBriteLink.xcframework for iPhone and its simulator into a folder.
+set -euo pipefail
+mkdir -p "${1:?usage: scripts/apple <folder>}"
+out=$(cd "$1" && pwd)
+cd "$(dirname "$0")/.."
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+target=$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)
+cargo build --locked --quiet --release --lib --target aarch64-apple-ios --target aarch64-apple-ios-sim
+libraries=()
+for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
+  libraries+=(-library "$target/$triple/release/libpixelbrite_link.a" -headers "$PWD/include")
+done
+rm -rf "$out/PixelBriteLink.xcframework"
+xcodebuild -create-xcframework "${libraries[@]}" -output "$out/PixelBriteLink.xcframework" >/dev/null
+echo "Built $out/PixelBriteLink.xcframework"

@@ -51,6 +51,11 @@ your library from it at home or away. It is free to use. Get it at
 
 ## Code in this repository
 
+### Pixel Brite Link
+
+[Link](link) lets an app on your phone reach a TCP service on your
+computer through `localhost`. Pair each device once and revoke it individually.
+
 ### Adapters
 
 Adapters add sources to a Pixel Brite server, like a streaming service or a TV
