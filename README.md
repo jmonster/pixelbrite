@@ -63,8 +63,8 @@ provider. An adapter is a small program the server runs and talks to over
 HTTP. You can write one in any language.
 
 1. Read the [spec](pkg/adapter/README.md).
-2. Copy [adapters/tones](adapters/tones). It plays test tones and uses every
-   part of the spec.
+2. Copy [adapters/tones](adapters/tones). It plays test tones, needs no
+   account, and serves most of the spec.
 3. Check it:
 
 ```
