@@ -221,7 +221,7 @@ func TestReportFollowsThePagesRequests(t *testing.T) {
 		got[0] != "websocket in message hm://connect-state/v1/cluster {6 characters}" {
 		t.Errorf("cluster message = %q", got)
 	}
-	if got := frame("Network.webSocketFrameReceived", `{"type":"message","uri":"hm://pusher/v1/connections/NWFkYTJlOTUtZmI2Ni00ZTY4LWE4?x=1"}`, 1); len(got) != 1 ||
+	if got := frame("Network.webSocketFrameReceived", `{"type":"message","uri":"hm://pusher/v1/connections/NWFkYTJlOTUtZmI2Ni00ZTY4LWE4%3D?x=1"}`, 1); len(got) != 1 ||
 		got[0] != "websocket in message hm://pusher/v1/connections/…" {
 		t.Errorf("connection message = %q", got)
 	}
@@ -229,10 +229,14 @@ func TestReportFollowsThePagesRequests(t *testing.T) {
 	z := gzip.NewWriter(&zipped)
 	_, _ = z.Write([]byte(`{"update_reason":"DEVICE_STATE_CHANGED","cluster":{"active_device_id":"abc","player_state":{"is_paused":true,"track":{"uri":"spotify:track:x"}}}}`))
 	_ = z.Close()
+	c.messages = map[string]json.RawMessage{"hm://connect-state/v1/cluster": nil}
 	cluster := `{"type":"message","uri":"hm://connect-state/v1/cluster","payloads":["` + base64.StdEncoding.EncodeToString(zipped.Bytes()) + `"]}`
 	if got := frame("Network.webSocketFrameReceived", cluster, 1); len(got) != 1 ||
 		got[0] != "websocket in message hm://connect-state/v1/cluster {is_paused=true update_reason=DEVICE_STATE_CHANGED}" {
 		t.Errorf("cluster summary = %q", got)
+	}
+	if !bytes.Contains(c.messages["hm://connect-state/v1/cluster"], []byte("spotify:track:x")) {
+		t.Fatal("compressed player identity missing")
 	}
 	if got := frame("Network.webSocketFrameReceived", `{"type":"message","uri":"hm://track-playback/v1/command","payloads":[{"type":"pause","seq":3}]}`, 1); len(got) != 1 ||
 		got[0] != "websocket in message hm://track-playback/v1/command {type=pause}" {

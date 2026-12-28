@@ -295,10 +295,15 @@ func Supported() map[string]Versions {
 	return map[string]Versions{
 		CapStatus:       {1, 1},
 		CapSearch:       {1, 1},
+		CapCatalog:      {1, 1},
+		CapLibrary:      {1, 1},
+		CapPlaylistEdit: {1, 1},
 		CapBrowse:       {1, 1},
 		CapLyrics:       {1, 1},
 		CapContinuation: {1, 1},
 		CapLive:         {1, 1},
+		CapSequence:     {1, 1},
+		CapIdle:         {1, 1},
 	}
 }
 

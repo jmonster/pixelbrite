@@ -163,7 +163,11 @@ func (c *cdp) pageLines(method string, msg []byte, now time.Time) []string {
 		}
 		s := fmt.Sprintf("websocket %s %s %s", way, frame.Type, frameURI(frame.URI))
 		if len(frame.Payloads) > 0 {
-			s += " " + payloadSummary(frame.Payloads[0])
+			payload, summary := payloadSummary(frame.Payloads[0])
+			if _, ok := c.messages[frame.URI]; ok && way == "in" {
+				c.messages[frame.URI] = payload
+			}
+			s += " " + summary
 		}
 		return line("%s", s)
 	}
@@ -184,13 +188,13 @@ const (
 // payloadSummary lists a payload's summaryKeys fields as key=value: a JSON
 // object, or a string holding one in base64, gzipped or not. A payload that
 // holds none says only its size.
-func payloadSummary(raw json.RawMessage) string {
+func payloadSummary(raw json.RawMessage) (json.RawMessage, string) {
 	data := []byte(raw)
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		decoded, err := base64.StdEncoding.DecodeString(text)
 		if err != nil {
-			return fmt.Sprintf("{%d characters}", len(text))
+			return nil, fmt.Sprintf("{%d characters}", len(text))
 		}
 		data = decoded
 		if len(data) > 2 && data[0] == 0x1f && data[1] == 0x8b {
@@ -203,7 +207,7 @@ func payloadSummary(raw json.RawMessage) string {
 	}
 	var value any
 	if json.Unmarshal(data, &value) != nil {
-		return fmt.Sprintf("{%d bytes}", len(data))
+		return nil, fmt.Sprintf("{%d bytes}", len(data))
 	}
 	var fields []string
 	var walk func(v any, depth int)
@@ -243,13 +247,13 @@ func payloadSummary(raw json.RawMessage) string {
 	}
 	walk(value, 0)
 	if len(fields) == 0 {
-		return fmt.Sprintf("{%d bytes}", len(data))
+		return data, fmt.Sprintf("{%d bytes}", len(data))
 	}
-	return "{" + strings.Join(fields, " ") + "}"
+	return data, "{" + strings.Join(fields, " ") + "}"
 }
 
 // idLike is a URI path segment that names an ID or token rather than a place.
-var idLike = regexp.MustCompile(`^[A-Za-z0-9+/=_-]{16,}$`)
+var idLike = regexp.MustCompile(`^[A-Za-z0-9+%/=_-]{16,}$`)
 
 // frameURI is a WebSocket message's URI without its query, its fragment, or
 // path segments that look like IDs or tokens.

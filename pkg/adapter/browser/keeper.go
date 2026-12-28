@@ -26,11 +26,12 @@ type Keeper struct {
 	// the page, call Ready and Rest without holding Use.
 	Use sync.Mutex
 
-	start sync.Mutex // held while Chrome starts, so one runs per profile
-	mu    sync.Mutex
-	b     *Browser
-	uses  int // Ready calls not yet matched by Rest
-	timer *time.Timer
+	start          sync.Mutex // held while Chrome starts, so one runs per profile
+	mu             sync.Mutex
+	b              *Browser
+	uses           int // Ready calls not yet matched by Rest
+	timer          *time.Timer
+	idleGeneration uint64
 }
 
 // reseedFile, in the profile folder, asks the next start to seed it.
@@ -89,16 +90,27 @@ func (k *Keeper) Rest() {
 	if k.timer != nil {
 		k.timer.Stop()
 	}
-	k.timer = time.AfterFunc(k.Idle, func() {
-		k.mu.Lock()
-		if k.b != b {
-			k.mu.Unlock()
-			return
-		}
-		k.b, k.timer = nil, nil
+	k.idleGeneration++
+	generation := k.idleGeneration
+	k.timer = time.AfterFunc(k.Idle, func() { k.releaseIdle(generation) })
+}
+
+// ReleaseIdle also protects a browser a new request has just reclaimed.
+func (k *Keeper) ReleaseIdle() { k.releaseIdle(0) }
+
+func (k *Keeper) releaseIdle(generation uint64) {
+	k.start.Lock()
+	defer k.start.Unlock()
+	k.mu.Lock()
+	if k.b == nil || k.uses != 0 || k.timer == nil || (generation != 0 && generation != k.idleGeneration) {
 		k.mu.Unlock()
-		b.Close()
-	})
+		return
+	}
+	b := k.b
+	k.timer.Stop()
+	k.b, k.timer = nil, nil
+	k.mu.Unlock()
+	b.Close()
 }
 
 // Stop closes Chrome and waits for it to exit.

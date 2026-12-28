@@ -145,6 +145,7 @@ func (t Tap) Script() string {
 		const m = pb.answers[i], key = keyOf(i, o.op, o.vars), a = {status, body};
 		m.delete(key);
 		m.set(key, a);
+        if (pb.onAnswer) pb.onAnswer(o.op, o.vars, a);
 		while (m.size > cfg.rules[i].kept) m.delete(m.keys().next().value);
 		const w = pb.waiters.get(i + key);
 		pb.waiters.delete(i + key);
@@ -155,7 +156,19 @@ func (t Tap) Script() string {
 		for (const [k, v] of q.headers) headers[k] = v;
 		pb.last.set(o.op, {url: u.href, method: q.method, headers, body: q.body, credentials: q.credentials});
 	};
-	pb.answer = (op, vars) => {
+	pb.forgetPages = (ops, vars) => {
+  for (const op of ops) {
+   const i = ruleFor(op);
+   if (i < 0) continue;
+   const offset = cfg.rules[i].key.indexOf("offset");
+   const wanted = JSON.parse(keyOf(i, op, vars));
+   for (const key of pb.answers[i].keys()) {
+    const candidate = JSON.parse(key);
+    if (wanted.every((v, j) => (offset >= 0 && j === offset + 1) || v === candidate[j])) pb.answers[i].delete(key);
+   }
+  }
+ };
+ pb.answer = (op, vars) => {
 		const i = ruleFor(op);
 		return i < 0 ? null : pb.answers[i].get(keyOf(i, op, vars)) || null;
 	};
@@ -206,7 +219,16 @@ func (t Tap) Script() string {
 		// The body is read from a copy made before the page's fetch uses it.
 		const body = init && init.body != null ? Promise.resolve(typeof init.body === "string" ? init.body : null)
 			: req ? req.clone().text().catch((e) => { failed("reading a request's body")(e); return null; }) : Promise.resolve(null);
-		return fetch0.apply(globalThis, arguments).then((res) => {
+        // A player action may name an ambiguous menu entry. Let the
+        // adapter verify the actual operation before the page sends it.
+        const permit = pb.permitOperation;
+        const send = () => fetch0.apply(globalThis, arguments);
+        const sent = permit ? body.then(raw => {
+            const op = operation(u, raw);
+            if (op && !permit(op.op, op.vars)) throw new DOMException("Selection changed", "AbortError");
+            return send();
+        }) : send();
+		return sent.then((res) => {
 			const copy = res.clone();
 			body.then((b) => {
 				const o = operation(u, b);
@@ -234,6 +256,7 @@ func (t Tap) Script() string {
 			note(u, q.headers);
 			const b = typeof body === "string" ? body : null, o = ruled(u) && operation(u, b);
 			if (o) {
+                if (pb.permitOperation && !pb.permitOperation(o.op,o.vars)) throw new DOMException("Selection changed","AbortError");
 				q.body = b;
 				q.credentials = this.withCredentials ? "include" : "same-origin";
 				remember(u, o, q);

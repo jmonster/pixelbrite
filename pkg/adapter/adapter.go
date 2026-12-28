@@ -25,12 +25,21 @@ const (
 	CapSearch = "search"
 	// CapBrowse lists the items in a folder, artist, album or playlist.
 	CapBrowse = "browse"
+	// CapCatalog lets servers index the pages a member opens.
+	CapCatalog = "catalog"
+	// CapLibrary exposes only the operations offered for a member and item.
+	CapLibrary = "library"
+	// CapPlaylistEdit negotiates explicit member edits on the source service.
+	CapPlaylistEdit = "playlist_edit"
 	// CapLyrics supplies a track's lyrics.
 	CapLyrics = "lyrics"
 	// CapContinuation picks what to play after the items played.
 	CapContinuation = "continuation"
+	CapIdle         = "idle"
 	// CapLive plays a track as live PCM audio.
 	CapLive = "live"
+	// CapSequence plays consecutive tracks as one uninterrupted capture.
+	CapSequence = "sequence"
 )
 
 // Item kinds. An adapter may answer with tracks only.
@@ -57,14 +66,30 @@ type Item struct {
 	// Artwork is an absolute URL the server fetches and serves.
 	Artwork string `json:"artwork,omitempty"`
 	// ISRC is a track's recording code, when the service reports it.
-	ISRC string `json:"isrc,omitempty"`
+	ISRC        string `json:"isrc,omitempty"`
+	ArtistID    string `json:"artist_id,omitempty"`
+	AlbumID     string `json:"album_id,omitempty"`
+	ReleaseType string `json:"release_type,omitempty"`
+	Released    string `json:"released,omitempty"`
+	Disc        int    `json:"disc,omitempty"`
+	Number      int    `json:"number,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
+	// List metadata describes this occurrence only.
+	Entry   string `json:"entry,omitempty"`
+	Added   string `json:"added,omitempty"`
+	Pinned  bool   `json:"pinned,omitempty"`
+	Count   int    `json:"count,omitempty"`
+	Section string `json:"section,omitempty"`
 }
 
 // Page is a browse answer. Next is passed back to read the following page;
 // it is empty on the last one.
 type Page struct {
-	Items []Item `json:"items"`
-	Next  string `json:"next,omitempty"`
+	Complete  bool   `json:"complete,omitempty"`
+	Revision  string `json:"revision,omitempty"`
+	Container *Item  `json:"container,omitempty"`
+	Items     []Item `json:"items"`
+	Next      string `json:"next,omitempty"`
 }
 
 // Line is one lyric line; StartMs is zero throughout untimed lyrics.
@@ -125,6 +150,9 @@ type Step struct {
 // that make it ready, in order. Unavailable is one sentence saying why the
 // adapter cannot run on this computer; it then lists no steps.
 type Status struct {
+	// StreamGroup is an opaque, process-local key shared by members using
+	// the same subscription. Only the server's admission control reads it.
+	StreamGroup string `json:"stream_group,omitempty"`
 	Name        string `json:"name"`
 	Ready       bool   `json:"ready"`
 	Unavailable string `json:"unavailable,omitempty"`
@@ -253,6 +281,57 @@ type KindSearcher interface {
 	SearchKinds(ctx context.Context, member, query string, kinds []string) ([]Item, error)
 }
 
+// SearchPager returns the next page of the service's own ranked results.
+type SearchPager interface {
+	SearchPage(ctx context.Context, member, query string, kinds []string, cursor string) (Page, error)
+}
+
+type refreshKey struct{}
+
+// WithRefresh marks an explicit refresh of a member's collection.
+func WithRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, refreshKey{}, true)
+}
+func RefreshRequested(ctx context.Context) bool { return ctx.Value(refreshKey{}) == true }
+
+// LibraryChange with no Action asks for the available action. A write
+// must send back the single-use revision with that action and item.
+type LibraryChange struct {
+	Item     string `json:"item"`
+	Action   string `json:"action,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
+type LibraryEditor interface {
+	Library(context.Context, string, LibraryChange) (LibraryChange, error)
+}
+
+// PlaylistChange without an action reads the currently available actions.
+// An empty playlist addresses creation. Entry and Anchor name occurrences,
+// not recordings. After means move Entry just after Anchor.
+type PlaylistChange struct {
+	Playlist string `json:"playlist"`
+	Action   string `json:"action,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Track    string `json:"track,omitempty"`
+	Entry    string `json:"entry,omitempty"`
+	Anchor   string `json:"anchor,omitempty"`
+	After    bool   `json:"after,omitempty"`
+}
+
+type PlaylistResult struct {
+	Playlist string   `json:"playlist"`
+	Title    string   `json:"title,omitempty"`
+	Revision string   `json:"revision,omitempty"`
+	Actions  []string `json:"actions,omitempty"`
+	Applied  string   `json:"applied,omitempty"`
+}
+
+type PlaylistEditor interface {
+	EditPlaylist(context.Context, string, PlaylistChange) (PlaylistResult, error)
+}
+
 // Browser serves CapBrowse: the items in the item id, or the adapter's top
 // level when id is empty, from the page cursor names.
 type Browser interface {
@@ -269,10 +348,37 @@ type Continuer interface {
 	Continue(ctx context.Context, member string, played []string) ([]Item, error)
 }
 
+// IdleReleaser closes unused member resources under memory pressure.
+type IdleReleaser interface{ ReleaseIdle(member string) }
+
 // LivePlayer serves CapLive. Play writes id's audio to out from startMs
 // (zero unless the manifest declares seek) and returns when it ends.
 type LivePlayer interface {
 	Play(ctx context.Context, member, id string, startMs int64, out PCM) error
+}
+
+// SequencePlayer serves CapSequence: one uninterrupted capture of several
+// recordings, in play order. It plays first from startMs (zero unless the
+// manifest declares seek). next gives each following recording once the
+// listener's player asks for it, shortly before the one playing ends, and
+// never more than one ahead; the service then moves on to it by itself. A
+// player that cannot do that returns when the recording playing is over, and
+// the server plays the next one on its own.
+type SequencePlayer interface {
+	PlaySequence(ctx context.Context, member, first string, startMs int64, next <-chan string, out SequencePCM) error
+}
+
+// SequencePCM receives a sequence. Every frame written belongs to the
+// recording begun last.
+type SequencePCM interface {
+	PCM
+	// Begin says that id plays from the next frame written on: the player was
+	// seen to move to it there. It ends the recording before it. SetRate comes
+	// before the first Begin, and a Begin before any audio.
+	Begin(id string) error
+	// End says that the recording begun last is over, when the next one is not
+	// known yet.
+	End() error
 }
 
 // Notifier hands out channels closed on the next change. The zero value is ready.

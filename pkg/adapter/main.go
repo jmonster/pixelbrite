@@ -82,12 +82,20 @@ func unserved(a Adapter, chosen map[string]int, ours map[string]Versions) string
 			serves = true
 		case CapSearch:
 			_, serves = a.(Searcher)
-		case CapBrowse:
+		case CapBrowse, CapCatalog:
 			_, serves = a.(Browser)
+		case CapPlaylistEdit:
+			_, serves = a.(PlaylistEditor)
+		case CapLibrary:
+			_, serves = a.(LibraryEditor)
 		case CapLyrics:
 			_, serves = a.(LyricsSource)
 		case CapContinuation:
 			_, serves = a.(Continuer)
+		case CapIdle:
+			_, serves = a.(IdleReleaser)
+		case CapSequence:
+			_, serves = a.(SequencePlayer)
 		case CapLive:
 			_, serves = a.(LivePlayer)
 		}

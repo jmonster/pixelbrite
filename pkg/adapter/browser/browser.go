@@ -302,6 +302,25 @@ func (b *Browser) Eval(ctx context.Context, expr string, v any) error {
 	return json.Unmarshal(res.Result.Value, v)
 }
 
+// WatchMessage keeps only the newest incoming payload for uri. Calling
+// it again discards the previous value before a new player command.
+func (b *Browser) WatchMessage(uri string) {
+	b.cdp.mu.Lock()
+	defer b.cdp.mu.Unlock()
+	if b.cdp.messages == nil {
+		b.cdp.messages = make(map[string]json.RawMessage)
+	}
+	b.cdp.messages[uri] = nil
+}
+
+// LatestMessage returns the last observed player message. The immutable
+// bytes stay in memory and must not be logged.
+func (b *Browser) LatestMessage(uri string) json.RawMessage {
+	b.cdp.mu.Lock()
+	defer b.cdp.mu.Unlock()
+	return b.cdp.messages[uri]
+}
+
 // Events returns the page's latest media, log, console and network events,
 // oldest first, then its requests still waiting for an answer, for reporting
 // why playback failed.
@@ -391,6 +410,7 @@ type cdp struct {
 	events  []event
 	// requests are the page's requests not yet answered, for reports.
 	requests map[string]request
+	messages map[string]json.RawMessage
 	closed   chan struct{}
 	err      error // why the connection closed; set before closed closes
 }

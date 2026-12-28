@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"net"
 	"net/http"
@@ -397,5 +398,72 @@ func TestTheStatedLengthArrivesBeforeTheAudio(t *testing.T) {
 	var late measured
 	if err := remote.Play(ctx, "ana", "1", 0, &late); err == nil || !strings.Contains(err.Error(), "SetLength after audio") || late.length != 0 {
 		t.Errorf("a late length = %v, length %d", err, late.length)
+	}
+}
+
+// sequenceFake plays two frames of each recording, numbered through the whole
+// sequence, until it plays "last".
+type sequenceFake struct{ *fakeAdapter }
+
+func (f sequenceFake) PlaySequence(ctx context.Context, _, id string, startMs int64, next <-chan string, out SequencePCM) error {
+	out.SetRate(48000)
+	for frame := startMs; ; frame += 2 {
+		if err := out.Begin(id); err != nil {
+			return err
+		}
+		if err := binary.Write(out, binary.LittleEndian, []float32{float32(frame), 0, float32(frame + 1), 0}); err != nil {
+			return err
+		}
+		if id == "last" {
+			return out.End()
+		}
+		select {
+		case id = <-next:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// songs notes which recording each frame of a sequence went to, and asks for
+// the ones that follow as each begins.
+type songs struct {
+	rate   float64
+	next   chan string
+	follow map[string]string
+	got    []string
+	id     string
+}
+
+func (s *songs) SetRate(hz float64) { s.rate = hz }
+
+func (s *songs) Begin(id string) error {
+	s.id = id
+	if follows := s.follow[id]; follows != "" {
+		s.next <- follows
+	}
+	return nil
+}
+
+func (s *songs) End() error {
+	s.id = "over"
+	return nil
+}
+
+func (s *songs) Write(p []byte) (int, error) {
+	for i := 0; i+8 <= len(p); i += 8 {
+		s.got = append(s.got, fmt.Sprint(s.id, " ", math.Float32frombits(binary.LittleEndian.Uint32(p[i:]))))
+	}
+	return len(p), nil
+}
+
+func TestASequenceCarriesEachBoundaryInItsPlaceInTheAudio(t *testing.T) {
+	remote := serve(t, sequenceFake{newFake()}, map[string]int{CapStatus: 1, CapLive: 1, CapSequence: 1})
+	out := &songs{next: make(chan string, 1), follow: map[string]string{"1": "2", "2": "last"}}
+	if err := remote.PlaySequence(context.Background(), "ana", "1", 10, out.next, out); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"1 10", "1 11", "2 12", "2 13", "last 14", "last 15"}; !reflect.DeepEqual(out.got, want) || out.id != "over" || out.rate != 48000 {
+		t.Errorf("the frames went to %q at %v Hz, ending with %q; want %q", out.got, out.rate, out.id, want)
 	}
 }

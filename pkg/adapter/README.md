@@ -195,6 +195,9 @@ to the server's log.
 
 - `revision` goes up with every change to any member's status.
 - `name` is the display name.
+- `stream_group`, when present, is an opaque value shared by accounts
+  that draw on the same stream limit. Use a random value for the
+  lifetime of this adapter process. Only the server uses it.
 - `ready` means you can serve this member now. Without a member, it means you
   can serve members who finished their steps.
 - `unavailable`, if present, is one sentence saying why you can't run on this
@@ -289,6 +292,13 @@ Lists hold typed items:
 - Give a track's `isrc` when your service reports it: automatic picks never
   repeat a song in any version, and the recording code is the first check.
 
+A listing can link to its primary artist and release with browse IDs
+`artist_id` and `album_id`. Optional details include `release_type`, ISO
+date `released`, `disc` and track `number`. A nonempty `unavailable` gives
+the reason a listed track cannot play. A placement can carry an `entry`
+identifier within the list, ISO timestamp `added`, `pinned`, item `count`
+and the service's `section` title. These describe the listing only.
+
 ### `search` capability: `GET /search?q=QUERY&kind=KIND`
 
 Answer `{"items": [Item]}`, best match first, or an empty list. Tracks alone
@@ -299,14 +309,54 @@ are fine.
 too if your service searches them together, and the caller drops them.
 Without `kind`, answer the kinds you search best, as your service's own
 search shows them. In Go, implement `adapter.KindSearcher` beside `Searcher`
-to receive the kinds; without it `Search` answers every search.
+to receive the kinds. An adapter implementing `SearchPager` may also
+return `next`. Continue the same query and kinds with `cursor` set to that
+value. Without a cursor the first results are returned.
 
 ### `browse` capability: `GET /browse?id=ID&cursor=CURSOR`
 
 List what's in item `id` (an artist, album, playlist or folder), or your top
 level when there's no `id`. Answer `{"items": [Item], "next": "CURSOR"}`. The
-server passes `next` back as `cursor` for the next page. Leave `next` out on
+server passes `next` back as `cursor` for the next page. An optional `container` item names the page itself, with the requested ID. An explicit `refresh=1` asks for a fresh listing. Leave `next` out on
 the last page.
+
+### `catalog` capability
+
+When a service offers stable ordered browse pages, declare `catalog`
+along with `browse`. The server indexes each member's pages as they
+open them. A complete list can then be sorted or searched locally.
+An explicit refresh starts a new revision. A cursor from a different
+revision cannot continue that list. The server removes the private
+index when the member unlinks the account.
+
+### `library` capability
+
+`POST /library` takes a member and an item ID in `{"item":"…"}`.
+Answer with that item, its current `action` (`like`, `unlike`, `save`,
+`unsave`, `follow` or `unfollow`) and an opaque `revision`. Offer only
+what this account can do on the item. An unsupported item answers 404.
+
+After confirmation the client sends those three fields back. Consume
+the revision once, recheck the current action and perform it once.
+Answer with the item and applied action, omitting the revision. Return
+409 for stale or uncertain changes. The client must read current state
+before offering another change. Never repeat a write on a timeout.
+
+### `playlist_edit` capability
+
+`POST /playlist` takes the profile's handle. Send `{"playlist":"…"}`
+to open the editor or `{"playlist":""}` to check for creation. The reply
+names that `playlist`, its `title`, an opaque single-use `revision` and
+the `actions` available to this member on this playlist.
+
+Send back `playlist` and `revision` with one offered `action`.
+`create` makes an empty playlist. `rename` takes `title`. `add` takes
+a listed `track`. `remove` takes an occurrence's `entry`. `move` takes
+`entry` and `anchor` and places the first just before the second, or
+just after it with `after: true`. Occurrence IDs must survive reordering.
+Return the resulting `playlist`, `title` and `applied` action only on
+confirmation. After a stale revision or a lost response return 409
+and require a fresh read. Do not issue a second write.
 
 ### `lyrics` capability: `GET /lyrics/{id}`
 
@@ -337,6 +387,44 @@ for each song that ends a queue.
 - If your service has no continuation for the item, answer an empty list. An
   account that isn't set up answers an error, as for search.
 
+### `idle` capability: `POST /idle`
+
+When the server needs memory, release the member's unused player. Keep
+the sign-in, active playback and pending requests. In Go implement
+`IdleReleaser`. The adapter still owns its ordinary idle timeout.
+
+### `sequence` capability
+
+A live service offers `sequence` when its own player goes from one track to
+the next by itself. The adapter captures several tracks without stopping and
+says where in the audio each one began, so the songs joined again are what the
+player played. Between two tracks drop no frame, add none and insert no
+silence.
+
+- `POST /sequence` starts one. Its body is `{"run":"RUN","item":"ID",
+  "start_ms":0}`: a name for the run, the track to start with, and where in it
+  to start (`start_ms` is left out or zero unless the manifest declares
+  `seek`). Answer with the same header and records as `live`, at one rate.
+- `POST /sequence/next` with `{"run":"RUN","item":"ID"}` names the track that
+  follows the one playing. The server sends it once the listener's player asks
+  for it, about 25 seconds before the end, and never more than one ahead. The
+  same track can follow itself. Have your player go on to it and answer 204, or
+  404 when the run is over.
+- An `s` record says which track the audio after it belongs to. Send
+  `{"id":"ID"}` before the first audio, and again at the frame where you saw
+  your player begin the next track. What you see is late, so hold the newest
+  audio near a track's end until you know whose it is. A boundary a few
+  milliseconds off only moves the moment the title changes. Send `{}` when the
+  track playing is over and you wait for the next one.
+- Return when a track has played to its end and your player will not go on to
+  the next one. The server then plays that one with `live`.
+
+A boundary to a track other than the next one named ends the run. When the
+request ends, stop your player and leave its queue as it was.
+
+In Go implement `SequencePlayer`: call `SetRate` once, `Begin` for each track,
+and `End` for `{}`. `adapters/tones` is an example.
+
 ### `live` capability: `GET /play/{id}`
 
 Play the track and return when it ends.
@@ -363,6 +451,9 @@ Play the track and return when it ends.
   `Content-Length`, or closing the connection.
 - The server closes the connection to stop a track early. Stop playing then.
 - If you declare `seek`, `?start_ms=N` starts N milliseconds in.
+
+An optional `Source-Codec` response header names the codec the player
+decoded before capture when known. The sample rate describes the capture.
 
 ## Live audio
 

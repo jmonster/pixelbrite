@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -25,9 +26,10 @@ const (
 	// Live audio records: a type byte, the payload's length as a uint32
 	// little-endian, then the payload.
 	recordAudio  = 'a'
+	recordSong   = 's'
 	recordLength = 'l'
 	recordEnd    = 'e'
-	// maxEndRecord bounds an end or length record's JSON.
+	// maxEndRecord bounds the JSON of an end, length or song record.
 	maxEndRecord = 64 << 10
 	pollWait     = 25 * time.Second
 	// pollMargin is how much longer than pollWait a long poll may take
@@ -79,6 +81,14 @@ func Serve(ctx context.Context, l net.Listener, a Adapter, chosen map[string]int
 		ks, _ := a.(KindSearcher)
 		mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
+			if pager, ok := s.(SearchPager); ok {
+				page, err := pager.SearchPage(r.Context(), member(r), q.Get("q"), q["kind"], q.Get("cursor"))
+				if page.Items == nil {
+					page.Items = []Item{}
+				}
+				writeAnswer(w, page, err)
+				return
+			}
 			var items []Item
 			var err error
 			if kinds := q["kind"]; ks != nil && len(kinds) > 0 {
@@ -89,10 +99,36 @@ func Serve(ctx context.Context, l net.Listener, a Adapter, chosen map[string]int
 			writeItems(w, items, err)
 		})
 	}
+	if editor, ok := a.(PlaylistEditor); ok && chosen[CapPlaylistEdit] > 0 {
+		mux.HandleFunc("POST /playlist", func(w http.ResponseWriter, r *http.Request) {
+			var req PlaylistChange
+			if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || member(r) == "" {
+				writeJSON(w, 400, failure{"Invalid playlist request"})
+				return
+			}
+			result, err := editor.EditPlaylist(r.Context(), member(r), req)
+			writeAnswer(w, result, err)
+		})
+	}
+	if editor, ok := a.(LibraryEditor); ok && chosen[CapLibrary] > 0 {
+		mux.HandleFunc("POST /library", func(w http.ResponseWriter, r *http.Request) {
+			var req LibraryChange
+			if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.Item == "" || member(r) == "" {
+				writeJSON(w, 400, failure{"Invalid library item"})
+				return
+			}
+			result, err := editor.Library(r.Context(), member(r), req)
+			writeAnswer(w, result, err)
+		})
+	}
 	if b, ok := a.(Browser); ok && chosen[CapBrowse] > 0 {
 		mux.HandleFunc("GET /browse", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
-			page, err := b.Browse(r.Context(), member(r), q.Get("id"), q.Get("cursor"))
+			ctx := r.Context()
+			if q.Get("refresh") == "1" {
+				ctx = WithRefresh(ctx)
+			}
+			page, err := b.Browse(ctx, member(r), q.Get("id"), q.Get("cursor"))
 			if page.Items == nil {
 				page.Items = []Item{}
 			}
@@ -110,6 +146,17 @@ func Serve(ctx context.Context, l net.Listener, a Adapter, chosen map[string]int
 			items, err := c.Continue(r.Context(), member(r), r.URL.Query()["played"])
 			writeItems(w, items, err)
 		})
+	}
+	if idle, ok := a.(IdleReleaser); ok && chosen[CapIdle] > 0 {
+		mux.HandleFunc("POST /idle", func(w http.ResponseWriter, r *http.Request) {
+			idle.ReleaseIdle(member(r))
+			writeDone(w, nil)
+		})
+	}
+	if p, ok := a.(SequencePlayer); ok && chosen[CapSequence] > 0 && chosen[CapLive] > 0 {
+		runs := &sequenceRuns{next: map[string]chan string{}}
+		mux.HandleFunc("POST /sequence", func(w http.ResponseWriter, r *http.Request) { runs.play(w, r, p) })
+		mux.HandleFunc("POST /sequence/next", runs.follow)
 	}
 	if p, ok := a.(LivePlayer); ok && chosen[CapLive] > 0 {
 		mux.HandleFunc("GET /play/{id}", func(w http.ResponseWriter, r *http.Request) { play(w, r, p) })
@@ -214,7 +261,10 @@ func writeItems(w http.ResponseWriter, items []Item, err error) {
 }
 
 func writeAnswer(w http.ResponseWriter, v any, err error) {
+	var failureStatus *StatusError
 	switch {
+	case errors.As(err, &failureStatus) && (failureStatus.Code == http.StatusConflict || failureStatus.Code == http.StatusTooManyRequests || failureStatus.Code == http.StatusUnauthorized || failureStatus.Code == http.StatusPaymentRequired):
+		writeJSON(w, failureStatus.Code, failure{err.Error()})
 	case errors.Is(err, ErrNoLyrics), errors.Is(err, ErrNotFound):
 		writeJSON(w, http.StatusNotFound, failure{err.Error()})
 	case err != nil:
@@ -229,6 +279,11 @@ func play(w http.ResponseWriter, r *http.Request, p LivePlayer) {
 	out := &responsePCM{w: w}
 	out.flusher, _ = w.(http.Flusher)
 	err := p.Play(r.Context(), member(r), r.PathValue("id"), max(startMs, 0), out)
+	out.finish(r, err)
+}
+
+func (out *responsePCM) finish(r *http.Request, err error) {
+	w := out.w
 	switch {
 	case !out.started && err != nil:
 		writeAnswer(w, nil, err)
@@ -251,6 +306,10 @@ type responsePCM struct {
 	audio   bool // an audio record was sent
 }
 
+func (p *responsePCM) SetSourceCodec(codec string) {
+	p.w.Header().Set("Source-Codec", codec)
+}
+
 func (p *responsePCM) SetRate(hz float64) {
 	h := p.w.Header()
 	h.Set(rateHeader, strconv.FormatFloat(hz, 'g', -1, 64))
@@ -268,6 +327,89 @@ func (p *responsePCM) Write(b []byte) (int, error) {
 		return 0, err
 	}
 	return len(b), nil
+}
+
+// sequenceRun is what starts a sequence, or names the recording that follows
+// in the one Run names.
+type sequenceRun struct {
+	Run     string `json:"run"`
+	Item    string `json:"item"`
+	StartMs int64  `json:"start_ms,omitempty"`
+}
+
+func readSequenceRun(r *http.Request) (run sequenceRun, ok bool) {
+	err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&run)
+	return run, err == nil && run.Run != "" && ValidItemID(run.Item) && member(r) != ""
+}
+
+// sequenceRuns are the sequences playing, each with where its next recording
+// goes, by member and run.
+type sequenceRuns struct {
+	mu   sync.Mutex
+	next map[string]chan string
+}
+
+func (s *sequenceRuns) play(w http.ResponseWriter, r *http.Request, p SequencePlayer) {
+	run, ok := readSequenceRun(r)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, failure{"Invalid sequence"})
+		return
+	}
+	key, next := member(r)+"/"+run.Run, make(chan string, 1)
+	s.mu.Lock()
+	s.next[key] = next
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.next, key)
+		s.mu.Unlock()
+	}()
+	out := &responsePCM{w: w}
+	out.flusher, _ = w.(http.Flusher)
+	err := p.PlaySequence(r.Context(), member(r), run.Item, max(run.StartMs, 0), next, out)
+	out.finish(r, err)
+}
+
+func (s *sequenceRuns) follow(w http.ResponseWriter, r *http.Request) {
+	run, ok := readSequenceRun(r)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, failure{"Invalid sequence"})
+		return
+	}
+	s.mu.Lock()
+	next := s.next[member(r)+"/"+run.Run]
+	s.mu.Unlock()
+	select {
+	case next <- run.Item: // never on a nil channel, a sequence that is over
+		writeDone(w, nil)
+	default:
+		writeAnswer(w, nil, ErrNotFound)
+	}
+}
+
+// song is a song record's payload: the recording that begins, or none when
+// the one playing is over.
+type song struct {
+	ID string `json:"id,omitempty"`
+}
+
+func (p *responsePCM) Begin(id string) error {
+	if !p.started || !ValidItemID(id) {
+		return errors.New("adapter: Begin needs an item, after SetRate")
+	}
+	return p.song(id)
+}
+
+func (p *responsePCM) End() error {
+	if !p.started {
+		return errors.New("adapter: End before SetRate")
+	}
+	return p.song("")
+}
+
+func (p *responsePCM) song(id string) error {
+	b, _ := json.Marshal(song{id})
+	return p.record(recordSong, b)
 }
 
 // SetLength sends the length record, which comes before any audio.
@@ -413,6 +555,10 @@ func (r *Remote) Reset(ctx context.Context, member, step string) error {
 	return r.change(ctx, http.MethodDelete, member, "/setup/"+url.PathEscape(step), nil)
 }
 
+func (r *Remote) ReleaseIdle(ctx context.Context, member string) error {
+	return r.change(ctx, http.MethodPost, member, "/idle", nil)
+}
+
 // Forget has the adapter delete everything it keeps for member.
 func (r *Remote) Forget(ctx context.Context, member string) error {
 	if member == "" {
@@ -454,8 +600,55 @@ func (r *Remote) SearchKinds(ctx context.Context, member, query string, kinds []
 	return list.Items, r.get(ctx, member, "/search", url.Values{"q": {query}, "kind": kinds}, &list)
 }
 
+func (r *Remote) SearchPage(ctx context.Context, member, query string, kinds []string, cursor string) (Page, error) {
+	q := url.Values{"q": {query}, "kind": kinds}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	var page Page
+	err := r.get(ctx, member, "/search", q, &page)
+	return page, err
+}
+
+func (r *Remote) Library(ctx context.Context, member string, change LibraryChange) (LibraryChange, error) {
+	var result LibraryChange
+	err := r.edit(ctx, member, "/library", change, &result)
+	return result, err
+}
+
+func (r *Remote) EditPlaylist(ctx context.Context, member string, change PlaylistChange) (PlaylistResult, error) {
+	var result PlaylistResult
+	err := r.edit(ctx, member, "/playlist", change, &result)
+	return result, err
+}
+
+func (r *Remote) edit(ctx context.Context, member, path string, change, result any) error {
+	body, err := json.Marshal(change)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://adapter"+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	setMember(req, member)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err = responseError(resp); err != nil {
+		return err
+	}
+	return json.NewDecoder(resp.Body).Decode(result)
+}
+
 func (r *Remote) Browse(ctx context.Context, member, id, cursor string) (Page, error) {
 	q := url.Values{}
+	if RefreshRequested(ctx) {
+		q.Set("refresh", "1")
+	}
 	if id != "" {
 		q.Set("id", id)
 	}
@@ -493,6 +686,46 @@ func (r *Remote) Play(ctx context.Context, member, id string, startMs int64, out
 		u += "?start_ms=" + strconv.FormatInt(startMs, 10)
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	return r.stream(req, member, out)
+}
+
+// PlaySequence copies one capture of several recordings into out: first from
+// startMs, then each one next gives.
+func (r *Remote) PlaySequence(ctx context.Context, member, first string, startMs int64, next <-chan string, out SequencePCM) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	run := rand.Text()
+	body, _ := json.Marshal(sequenceRun{Run: run, Item: first, StartMs: startMs})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://adapter/sequence", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case id := <-next:
+				body, _ := json.Marshal(sequenceRun{Run: run, Item: id})
+				if err := r.change(ctx, http.MethodPost, member, "/sequence/next", body); err != nil && !errors.Is(err, ErrNotFound) {
+					cancel(err)
+					return
+				}
+			}
+		}
+	}()
+	if err := r.stream(req, member, out); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *Remote) stream(req *http.Request, member string, out PCM) error {
+	ctx := req.Context()
 	setMember(req, member)
 	resp, err := r.client.Do(req)
 	if err != nil {
@@ -505,6 +738,9 @@ func (r *Remote) Play(ctx context.Context, member, id string, startMs int64, out
 	rate, err := strconv.ParseFloat(resp.Header.Get(rateHeader), 64)
 	if err != nil || rate <= 0 {
 		return errors.New("the adapter sent no sample rate")
+	}
+	if sink, ok := out.(interface{ SetSourceCodec(string) }); ok {
+		sink.SetSourceCodec(resp.Header.Get("Source-Codec"))
 	}
 	out.SetRate(rate)
 	return readRecords(ctx, bufio.NewReaderSize(resp.Body, 64<<10), out)
@@ -526,6 +762,26 @@ func readRecords(ctx context.Context, r *bufio.Reader, out PCM) error {
 			audio = true
 			if _, err := io.CopyN(out, r, n); err != nil {
 				return truncated(ctx, err)
+			}
+		case recordSong:
+			seq, ok := out.(SequencePCM)
+			if !ok || n > maxEndRecord {
+				return errors.New("the adapter sent a song record it was not asked for")
+			}
+			raw := make([]byte, n)
+			if _, err := io.ReadFull(r, raw); err != nil {
+				return truncated(ctx, err)
+			}
+			var next song
+			if json.Unmarshal(raw, &next) != nil || next.ID != "" && !ValidItemID(next.ID) {
+				return fmt.Errorf("the adapter's song record %q names no item", raw)
+			}
+			change := seq.End
+			if next.ID != "" {
+				change = func() error { return seq.Begin(next.ID) }
+			}
+			if err := change(); err != nil {
+				return err
 			}
 		case recordLength:
 			if n > maxEndRecord {

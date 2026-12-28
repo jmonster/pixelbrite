@@ -212,15 +212,25 @@ func testPackage(t *testing.T, speaks string, declared map[string]Versions) (str
 	return dir, Manifest{ID: "fake", Name: "Fake", Version: "1", Capabilities: declared, Programs: map[string]string{Platform(): "fake"}}
 }
 
+func (f *fakeAdapter) Library(ctx context.Context, member string, req LibraryChange) (LibraryChange, error) {
+	if err := f.ready(member); err != nil {
+		return LibraryChange{}, err
+	}
+	if req.Item != "1" {
+		return LibraryChange{}, ErrNotFound
+	}
+	return LibraryChange{Item: req.Item, Action: "like", Revision: "current"}, nil
+}
+
 func TestStartServesTheNegotiatedCapabilities(t *testing.T) {
-	dir, m := testPackage(t, "1", map[string]Versions{CapStatus: {1, 3}, CapSearch: {1, 1}, CapBrowse: {5, 6}})
+	dir, m := testPackage(t, "1", map[string]Versions{CapStatus: {1, 3}, CapSearch: {1, 1}, CapLibrary: {1, 1}, CapBrowse: {5, 6}})
 	data := filepath.Join(t.TempDir(), "data")
 	p, err := Start(context.Background(), dir, m, data, nil, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
-	if !reflect.DeepEqual(p.Capabilities, map[string]int{CapStatus: 1, CapSearch: 1}) || !reflect.DeepEqual(p.Skipped, []string{CapBrowse}) {
+	if !reflect.DeepEqual(p.Capabilities, map[string]int{CapStatus: 1, CapSearch: 1, CapLibrary: 1}) || !reflect.DeepEqual(p.Skipped, []string{CapBrowse}) {
 		t.Errorf("capabilities %v, skipped %v", p.Capabilities, p.Skipped)
 	}
 	if _, err := os.Stat(data); err != nil {
@@ -232,6 +242,9 @@ func TestStartServesTheNegotiatedCapabilities(t *testing.T) {
 	}
 	if items, err := p.Search(ctx, "ana", "song"); err != nil || len(items) != 1 {
 		t.Errorf("Search = %v, %v", items, err)
+	}
+	if change, err := p.Library(ctx, "ana", LibraryChange{Item: "1"}); err != nil || change.Action != "like" || change.Revision == "" {
+		t.Fatalf("library action %+v %v", change, err)
 	}
 	if _, err := p.Browse(ctx, "ana", "", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Browse of a skipped capability = %v, want a 404", err)

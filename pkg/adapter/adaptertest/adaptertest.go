@@ -8,6 +8,7 @@ package adaptertest
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,7 @@ type fixture struct {
 	server  string
 	keys    map[string]string
 	changed adapter.Notifier
+	offers  map[string]adapter.PlaylistResult
 }
 
 func (f *fixture) Status(member string) (adapter.Status, <-chan struct{}) {
@@ -126,12 +128,52 @@ func (f *fixture) Search(_ context.Context, member, q string) ([]adapter.Item, e
 	}, nil
 }
 
+func (f *fixture) EditPlaylist(_ context.Context, member string, change adapter.PlaylistChange) (adapter.PlaylistResult, error) {
+	if err := f.ready(member); err != nil {
+		return adapter.PlaylistResult{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.offers == nil {
+		f.offers = make(map[string]adapter.PlaylistResult)
+	}
+	if change.Action == "" {
+		actions := []string{"rename"}
+		if change.Playlist == "" {
+			actions = []string{"create"}
+		}
+		reply := adapter.PlaylistResult{Playlist: change.Playlist, Revision: rand.Text(), Actions: actions}
+		f.offers[member] = reply
+		return reply, nil
+	}
+	offer := f.offers[member]
+	delete(f.offers, member)
+	if offer.Revision == "" || change.Revision != offer.Revision || change.Playlist != offer.Playlist || !slices.Contains(offer.Actions, change.Action) {
+		return adapter.PlaylistResult{}, &adapter.StatusError{Code: 409, Message: "Playlist changed"}
+	}
+	if change.Action == "create" {
+		return adapter.PlaylistResult{Playlist: "new", Title: "New playlist", Applied: "create"}, nil
+	}
+	return adapter.PlaylistResult{Playlist: change.Playlist, Title: change.Title, Applied: "rename"}, nil
+}
+
 func (f *fixture) Browse(_ context.Context, member, id, cursor string) (adapter.Page, error) {
 	switch {
 	case id == "" && cursor == "":
 		return adapter.Page{Items: []adapter.Item{{Kind: adapter.KindAlbum, ID: "a1", Title: "Record"}}, Next: "2"}, nil
 	case id == "" && cursor == "2":
 		return adapter.Page{Items: []adapter.Item{{Kind: adapter.KindPlaylist, ID: "p1", Title: "Mix"}}}, nil
+	case id == "p1":
+		original := adapter.Item{Kind: adapter.KindTrack, ID: "t1", Entry: "original", Title: "Example Track", Artist: "Example Artist", Album: "Example Album", Released: "2020-02-03", Disc: 1, Number: 1, DurationMs: 180000}
+		switch cursor {
+		case "":
+			return adapter.Page{Items: []adapter.Item{original, {Kind: adapter.KindTrack, ID: "paced", Entry: "service", Title: "Service song", DurationMs: 100}}, Next: "reprise"}, nil
+		case "reprise":
+			original.Entry = "reprise"
+			master := original
+			master.ID, master.Entry, master.Released = "t2", "master", "2024-01-01"
+			return adapter.Page{Items: []adapter.Item{original, master, {Kind: adapter.KindTrack, ID: "missing", Entry: "missing", Title: "Unavailable", Unavailable: "Not available"}}}, nil
+		}
 	case id == "a1":
 		return adapter.Page{Items: []adapter.Item{{Kind: adapter.KindTrack, ID: "t1", Title: "Song", DurationMs: 1000}}}, nil
 	}
@@ -218,12 +260,47 @@ func (f *fixture) Play(ctx context.Context, member, id string, startMs int64, ou
 	return nil
 }
 
+// SequenceFrames is how many frames the fixture plays of the nth recording of
+// a sequence: never what a list says, nor a whole number of milliseconds.
+func SequenceFrames(n int) int { return Frames + 37*n + 1 }
+
+// PlaySequence numbers the frames of the whole capture, over 65536, so each
+// one shows which recording it went to. "unstated" plays as another recording.
+func (f *fixture) PlaySequence(ctx context.Context, member, id string, startMs int64, next <-chan string, out adapter.SequencePCM) error {
+	if err := f.ready(member); err != nil {
+		return err
+	}
+	out.SetRate(48000)
+	frame := 0
+	for n := 0; ; n++ {
+		if id == "unstated" {
+			id = "unexpected"
+		}
+		if err := out.Begin(id); err != nil {
+			return err
+		}
+		block := make([]byte, 8*SequenceFrames(n))
+		for i := range SequenceFrames(n) {
+			binary.LittleEndian.PutUint32(block[8*i:], math.Float32bits(float32(frame)/65536))
+			frame++
+		}
+		if _, err := out.Write(block); err != nil {
+			return err
+		}
+		select {
+		case id = <-next:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // Manifest describes the fixture as adapter id: every capability, with
 // realtime live audio and one stream per member.
 func Manifest(id string) adapter.Manifest {
 	return adapter.Manifest{ID: id, Name: "Fixture", Version: "1.0",
 		Capabilities: map[string]adapter.Versions{adapter.CapStatus: {Min: 1, Max: 1}, adapter.CapSearch: {Min: 1, Max: 1},
-			adapter.CapBrowse: {Min: 1, Max: 1}, adapter.CapLyrics: {Min: 1, Max: 1}, adapter.CapContinuation: {Min: 1, Max: 1},
+			adapter.CapBrowse: {Min: 1, Max: 1}, adapter.CapPlaylistEdit: {Min: 1, Max: 1}, adapter.CapLyrics: {Min: 1, Max: 1}, adapter.CapContinuation: {Min: 1, Max: 1},
 			adapter.CapLive: {Min: 1, Max: 1}},
 		Live:     &adapter.Live{Pace: adapter.PaceRealtime, Streams: 1},
 		Programs: map[string]string{adapter.Platform(): "bin/fixture"}}

@@ -261,6 +261,45 @@ func (t *tones) Play(ctx context.Context, member, id string, startMs int64, out 
 		return err
 	}
 	out.SetRate(sampleRate)
+	return playNote(ctx, n, startMs, out)
+}
+
+// PlaySequence writes one note after another without a gap: the first from
+// startMs, then each the server asks for. When it has asked for none yet, the
+// note playing ends and the next one waits.
+func (t *tones) PlaySequence(ctx context.Context, member, id string, startMs int64, next <-chan string, out adapter.SequencePCM) error {
+	if err := t.ready(member); err != nil {
+		return err
+	}
+	out.SetRate(sampleRate)
+	for ; ; startMs = 0 {
+		n, ok := find(id)
+		if !ok {
+			return adapter.ErrNotFound
+		}
+		if err := out.Begin(id); err != nil {
+			return err
+		}
+		if err := playNote(ctx, n, startMs, out); err != nil {
+			return err
+		}
+		select {
+		case id = <-next:
+			continue
+		default:
+		}
+		if err := out.End(); err != nil {
+			return err
+		}
+		select {
+		case id = <-next:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func playNote(ctx context.Context, n note, startMs int64, out adapter.PCM) error {
 	const chunk = sampleRate / 10 // frames per write: a tenth of a second
 	buf := make([]byte, chunk*8)  // two float32 samples per frame
 	end := int64(trackMs) * sampleRate / 1000
