@@ -12,7 +12,7 @@ import (
 )
 
 // runEnv makes the test binary act as the adapter's program.
-const runEnv = "TONES_TEST_RUN"
+const runEnv = "PIXELBRITE_ADAPTER_TONES_TEST"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(runEnv) != "" {

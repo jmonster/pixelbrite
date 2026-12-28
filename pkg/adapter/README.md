@@ -121,6 +121,12 @@ PROGRAM -listen SOCKET -data DIR -capabilities status=1,search=1,live=1
 - `-capabilities` is the version the server picked for each capability: the
   newest one you both speak. A capability with no version in common is left
   out.
+- The environment is not the server's. It holds what the system gives any
+  program (`PATH`, the home and temporary folders, the user's name, the
+  language and the time zone), the proxy and certificate settings, the
+  variables of the programs you require, and every variable whose name starts
+  with `PIXELBRITE_ADAPTER_`, which is how a server's owner hands you a
+  setting.
 
 Then print one line to stdout and flush it (stdout is usually buffered when
 it isn't a terminal):

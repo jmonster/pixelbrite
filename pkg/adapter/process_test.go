@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,8 +22,8 @@ import (
 // versions it names. With helperEnv set, it starts a helper that holds its
 // stderr and that its Close leaves running, and Close records that it ran.
 const (
-	adapterEnv = "ADAPTER_TEST_PROGRAM"
-	helperEnv  = "ADAPTER_TEST_HELPER"
+	adapterEnv = "PIXELBRITE_ADAPTER_TEST_PROGRAM"
+	helperEnv  = "PIXELBRITE_ADAPTER_TEST_HELPER"
 )
 
 // helped is a fake adapter with a helper process.
@@ -32,6 +33,12 @@ type helped struct {
 }
 
 func (h helped) Close() error { return os.WriteFile(filepath.Join(h.dir, "closed"), nil, 0o600) }
+
+// environed is a fake adapter that records the environment it was started in.
+func newEnvironed(dir string) Adapter {
+	_ = os.WriteFile(filepath.Join(dir, "environment"), []byte(strings.Join(os.Environ(), "\n")), 0o600)
+	return newFake()
+}
 
 func newHelped(dir string) Adapter {
 	helper := exec.Command("sleep", "300")
@@ -48,7 +55,11 @@ func TestMain(m *testing.M) {
 		ours := Supported()
 		v, err := ParseVersions(speaks)
 		newAdapter := func(string) Adapter { return newFake() }
-		if os.Getenv(helperEnv) != "" {
+		switch os.Getenv(helperEnv) {
+		case "environment":
+			newAdapter = newEnvironed
+		case "":
+		default:
 			newAdapter = newHelped
 		}
 		if err == nil {
@@ -267,6 +278,34 @@ func TestStartRunsAnAdapterNamedByARelativePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = p.Close()
+}
+
+func TestAnAdapterGetsNoneOfTheServersOwnEnvironment(t *testing.T) {
+	m := Manifest{ID: "fake", Name: "Fake", Version: "1", Capabilities: map[string]Versions{CapStatus: {1, 1}},
+		Programs: map[string]string{Platform(): "fake"}, Requires: []string{RequireChrome}}
+	dir, _ := testPackage(t, "1", nil)
+	t.Setenv(helperEnv, "environment")
+	t.Setenv("PLAYBACK_TOKEN_SECRET", "the server's own")
+	t.Setenv("LC_TIME", "en_GB.UTF-8")
+	data := t.TempDir()
+	p, err := Start(context.Background(), dir, m, data, Provided{RequireChrome: "/chrome"}, os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Close()
+	b, err := os.ReadFile(filepath.Join(data, "environment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(string(b), "\n")
+	for _, want := range []string{"PATH=" + os.Getenv("PATH"), "LC_TIME=en_GB.UTF-8", RequirementEnv(RequireChrome) + "=/chrome", helperEnv + "=environment"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("the adapter did not get %s", want)
+		}
+	}
+	if slices.ContainsFunc(got, func(entry string) bool { return strings.HasPrefix(entry, "PLAYBACK_TOKEN_SECRET=") }) {
+		t.Error("the adapter got the server's PLAYBACK_TOKEN_SECRET")
+	}
 }
 
 func TestCloseLetsTheAdapterCleanUpThenStopsWhatItStarted(t *testing.T) {

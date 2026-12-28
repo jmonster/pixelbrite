@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,6 +72,39 @@ func requirementEnv(m Manifest, provided Provided) ([]string, error) {
 	return env, nil
 }
 
+// passed names the variables of the server's environment that an adapter
+// gets: what the system gives any program this user starts, and how to reach
+// the network. Everything else is the server's own, its secrets among it.
+var passed = []string{
+	"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LANGUAGE", "TZ", "DBUS_SESSION_BUS_ADDRESS", "__CF_USER_TEXT_ENCODING",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR",
+	// Windows, whose names are in any case.
+	"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+	"USERNAME", "USERDOMAIN", "COMPUTERNAME", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ALLUSERSPROFILE", "PUBLIC",
+	"PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+	"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "OS", "SESSIONNAME",
+}
+
+// passedPrefixes begin the other names an adapter gets: the locale, the
+// session's folders, and what the server's owner set for adapters.
+var passedPrefixes = []string{"LC_", "XDG_", "PIXELBRITE_ADAPTER_"}
+
+// environment is what an adapter gets of the server's environment.
+func environment(server []string) []string {
+	env := []string{}
+	for _, entry := range server {
+		name, _, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		if slices.Contains(passed, name) || slices.ContainsFunc(passedPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
 func start(ctx context.Context, dir string, m Manifest, dataDir string, provided Provided, stderr io.Writer, ours map[string]Versions) (*Process, error) {
 	// The program starts in dataDir, so a relative path would resolve there.
 	dir, err := filepath.Abs(dir)
@@ -121,9 +155,7 @@ func start(ctx context.Context, dir string, m Manifest, dataDir string, provided
 	stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW := pipes[0], pipes[1], pipes[2], pipes[3], pipes[4], pipes[5]
 	cmd := exec.Command(program, "-listen", socket, "-data", dataDir, "-capabilities", FormatCapabilities(chosen))
 	cmd.Dir = dataDir
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = append(environment(os.Environ()), env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
 	ownGroup(cmd)
 	if err := cmd.Start(); err != nil {
