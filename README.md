@@ -81,7 +81,9 @@ cd adapters/tones && go build -o tones . && pixelbrite-adapter check -query a4 -
 ```
 
 To install an adapter, give its package's HTTPS address to your server in
-Settings › Adapters.
+Settings › Adapters. An adapter is a program that runs on the server's
+computer with the server's permissions, so install one only from someone you
+trust.
 
 [examples/python](examples/python) is the same kind of adapter in Python,
 using only the standard library.

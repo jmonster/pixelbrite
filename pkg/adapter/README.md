@@ -2,7 +2,9 @@
 
 An adapter adds a source to a Pixel Brite server, such as a streaming service.
 The server runs it as a separate program and asks it over HTTP for search
-results, lists, lyrics, what to play next, and audio. The apps show its setup
+results, lists, lyrics, what to play next, and audio, and to make a change a
+member asked for on the service, such as a like or a playlist edit. The
+adapter only answers: it never calls the server. The apps show its setup
 steps. An adapter can also be an emulator that plays another console's games:
 that is a package of a different kind, which [Emulators](#emulators) describes
 in full.
@@ -117,7 +119,8 @@ PROGRAM -listen SOCKET -data DIR -capabilities status=1,search=1,live=1
   below. The requests don't depend on the socket, so they work over any byte
   stream.
 - `DIR` is your data folder. It's kept across restarts and updates, and the
-  program starts in it.
+  program starts in it. Keep everything you store there, and leave the rest of
+  the computer alone.
 - `-capabilities` is the version the server picked for each capability: the
   newest one you both speak. A capability with no version in common is left
   out.
@@ -337,6 +340,10 @@ index when the member unlinks the account.
 
 ### `library` capability
 
+A member's library is their own on your service: liked songs, saved albums
+and followed artists. The server asks for a change only after the member
+chose it in an app and confirmed it.
+
 `POST /library` takes a member and an item ID in `{"item":"…"}`.
 Answer with that item, its current `action` (`like`, `unlike`, `save`,
 `unsave`, `follow` or `unfollow`) and an opaque `revision`. Offer only
@@ -349,6 +356,9 @@ Answer with the item and applied action, omitting the revision. Return
 before offering another change. Never repeat a write on a timeout.
 
 ### `playlist_edit` capability
+
+The playlists are the member's own on your service. The server asks for an
+edit only when the member makes it in an app.
 
 `POST /playlist` takes the profile's handle. Send `{"playlist":"…"}`
 to open the editor or `{"playlist":""}` to check for creation. The reply
